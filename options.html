@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WinGo Sureshot Pro — Settings & Preferences</title>
+    <link rel="stylesheet" href="options.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Orbitron:wght@700;900&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+</head>
+<body>
+    <div class="options-layout">
+        <!-- Sidebar Navigation -->
+        <aside class="sidebar">
+            <div class="sidebar-brand">
+                <img src="icons/icon48.png" alt="Logo" style="width: 36px; height: 36px; border-radius: 8px; object-fit: cover; margin-right: 10px;">
+                <div>
+                    <div class="brand-title">WINGO <span>SURESHOT</span></div>
+                    <div class="brand-sub">PRO SETTINGS</div>
+                </div>
+            </div>
+
+            <nav class="sidebar-nav">
+                <a href="#section-general" class="nav-item active">⚙️ General & Feed</a>
+                <a href="#section-strategy" class="nav-item">🧠 Algorithm Tuning</a>
+                <a href="#section-hud" class="nav-item">📊 Floating HUD</a>
+                <a href="#section-bankroll" class="nav-item">📈 Virtual Simulation</a>
+                <a href="#section-guide" class="nav-item">📖 Algorithm Guide</a>
+            </nav>
+
+            <div class="sidebar-footer">
+                <div class="version-badge">Version 2.0.0 (WinGo Sureshot Pro Engine)</div>
+            </div>
+        </aside>
+
+        <!-- Main Content Area -->
+        <main class="main-content">
+            <header class="content-header">
+                <h2>Preferences & Engine Configuration</h2>
+                <p>Customize live sequence polling, algorithmic consensus, floating analytical HUD, and simulation ledger.</p>
+            </header>
+
+            <!-- 1. GENERAL & FEED -->
+            <section id="section-general" class="settings-section">
+                <h3 class="section-heading"><span>📡</span> Live Feed & Connectivity</h3>
+                <div class="settings-card">
+                    <div class="setting-row">
+                        <div class="setting-info">
+                            <label for="optDefaultDuration">Default Cycle Speed</label>
+                            <p>Primary sequence speed loaded when opening the extension.</p>
+                        </div>
+                        <div class="setting-control">
+                            <select id="optDefaultDuration" class="form-select">
+                                <option value="30s">30s (Turbo)</option>
+                                <option value="1m">1M (Classic 1 Minute)</option>
+                                <option value="3m">3M (Standard 3 Minutes)</option>
+                                <option value="5m">5M (Deep 5 Minutes)</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="setting-row">
+                        <div class="setting-info">
+                            <label for="optPollingRate">Polling Refresh Interval</label>
+                            <p>Frequency for querying sequence updates for settled cycle confirmation.</p>
+                        </div>
+                        <div class="setting-control">
+                            <select id="optPollingRate" class="form-select">
+                                <option value="2000">2 Seconds (Ultra-Fast)</option>
+                                <option value="3000" selected>3 Seconds (Recommended)</option>
+                                <option value="5000">5 Seconds (Low Network)</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 2. AI STRATEGY TUNING -->
+            <section id="section-strategy" class="settings-section">
+                <h3 class="section-heading"><span>🧠</span> Algorithmic Tuning & Smart Guards</h3>
+                <div class="settings-card">
+                    <div class="setting-row">
+                        <div class="setting-info">
+                            <label>Default Master Engine</label>
+                            <p>Autonomous multi-agent consensus matrix active across all sessions.</p>
+                        </div>
+                        <div class="setting-control">
+                            <div class="badge-status-auto">🧠 Multi-Agent Adaptive Brain v2.0</div>
+                        </div>
+                    </div>
+
+                    <div class="setting-row">
+                        <div class="setting-info">
+                            <label for="optDragonLock">Trend Inertia Lock</label>
+                            <p>Locks into prevailing sequence momentum when 3+ identical outcomes occur.</p>
+                        </div>
+                        <div class="setting-control">
+                            <input type="checkbox" id="optDragonLock" class="form-toggle" checked>
+                        </div>
+                    </div>
+
+                    <div class="setting-row">
+                        <div class="setting-info">
+                            <label for="optLevel3Switch">Multi-Cycle Equilibrium Switch</label>
+                            <p>Upon multiple missed cycles, dynamically adjusts probability weights via online learning.</p>
+                        </div>
+                        <div class="setting-control">
+                            <input type="checkbox" id="optLevel3Switch" class="form-toggle" checked>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 3. FLOATING HUD -->
+            <section id="section-hud" class="settings-section">
+                <h3 class="section-heading"><span>📊</span> Floating In-Page HUD</h3>
+                <div class="settings-card">
+                    <div class="setting-row">
+                        <div class="setting-info">
+                            <label for="optEnableHud">Enable In-Page Assistant</label>
+                            <p>Display floating draggable analytical widget on supported sequence tabs.</p>
+                        </div>
+                        <div class="setting-control">
+                            <input type="checkbox" id="optEnableHud" class="form-toggle" checked>
+                        </div>
+                    </div>
+
+                    <div class="setting-row">
+                        <div class="setting-info">
+                            <label for="optAutoLaunch">Auto-Launch on Supported Pages</label>
+                            <p>Automatically show the floating HUD when navigating to compatible sequence feeds.</p>
+                        </div>
+                        <div class="setting-control">
+                            <input type="checkbox" id="optAutoLaunch" class="form-toggle" checked>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 4. VIRTUAL SIMULATION LEDGER -->
+            <section id="section-bankroll" class="settings-section">
+                <h3 class="section-heading"><span>📈</span> Virtual Simulation Ledger</h3>
+                <div class="settings-card">
+                    <div class="setting-row">
+                        <div class="setting-info">
+                            <label for="optStartingBankroll">Demo Base Units</label>
+                            <p>Virtual demo units for evaluating mathematical sequence profitability without real money risk.</p>
+                        </div>
+                        <div class="setting-control">
+                            <input type="number" id="optStartingBankroll" class="form-input" value="10000" min="100">
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 5. POLICY DISCLAIMER -->
+            <section class="settings-section">
+                <div class="settings-card" style="border-left: 3px solid #38BDF8; font-size: 11px; color: #94A3B8;">
+                    <b>Regulatory & Policy Notice:</b> WinGo Sureshot Pro is an educational and analytical tool designed for pattern recognition, sequence modeling, and mathematical probability research. It does not provide real-money gambling, sports betting, or casino operations.
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <script src="options.js"></script>
+</body>
+</html>

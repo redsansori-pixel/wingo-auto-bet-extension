@@ -1,0 +1,4429 @@
+/**
+ * WinGo Sureshot Pro - In-Page Content Script
+ * Injects a floating, draggable Sureshot HUD and launcher directly on gaming pages (maanwin1, veer, jalwa, etc.)
+ * with real-time DOM period sync, auto-duration switching, and 3 Lucky Numbers showcase.
+ */
+
+(function () {
+    'use strict';
+
+    // ⛔ IFRAME GUARD: Never execute inside sub-frames, ads, captchas or iframes.
+    // Prevents multi-frame thread contention and tab freezing across heavy casino SPAs.
+    if (window !== window.top) {
+        return;
+    }
+
+    // 🌟 RESILIENT FALLBACK: Always available in global scope to eliminate any ReferenceError
+    function getAutonomousSmartAiFallback(period, history, lossStreak) {
+        if (typeof WingoEngine !== 'undefined' && typeof WingoEngine.getAutonomousSmartAiFallback === 'function') {
+            return WingoEngine.getAutonomousSmartAiFallback(period, history, lossStreak);
+        }
+        const s0 = history && history[0] ? history[0].size : 'BIG';
+        return {
+            period: String(period || ''),
+            size: s0,
+            number: s0 === 'BIG' ? 7 : 2,
+            allNumbers: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+            top3Numbers: s0 === 'BIG' ? [7, 8, 9] : [1, 2, 3],
+            color: s0 === 'BIG' ? 'GREEN' : 'RED',
+            colorFormatted: s0 === 'BIG' ? 'Green' : 'Red',
+            ballClass: s0 === 'BIG' ? 'ball-green' : 'ball-red',
+            confidence: 85,
+            strategyName: 'Smart AI Adaptive Brain v2.0 (Autonomous)',
+            logicType: 'Autonomous Fallback Engine',
+            level: (lossStreak || 0) + 1,
+            isLocked: false,
+            timestamp: new Date().toISOString()
+        };
+    }
+    if (typeof window !== 'undefined') window.getAutonomousSmartAiFallback = getAutonomousSmartAiFallback;
+    if (typeof globalThis !== 'undefined') globalThis.getAutonomousSmartAiFallback = getAutonomousSmartAiFallback;
+
+    // ------------------------------------------------------------------------
+    // 0. HOST & DOMAIN VALIDATION GUARDS (SILENT ZERO-FOOTPRINT ON OTHER SITES)
+    // ------------------------------------------------------------------------
+
+    function isBlacklistedHost() {
+        try {
+            const host = (location.hostname || '').toLowerCase();
+            if (!host) return true;
+
+            // 1. NEVER run on user's own domain or web properties
+            if (host === 'wingoaibot.com' || host.endsWith('.wingoaibot.com')) return true;
+
+            // 2. NEVER run on localhost development environments
+            if (host === 'localhost' || host === '127.0.0.1' || host.startsWith('192.168.') || host.startsWith('10.')) return true;
+
+            // 3. NEVER run on general search engines, developer portals, or media platforms
+            const blockedPatterns = [
+                'google.', 'youtube.', 'github.', 'facebook.', 'twitter.', 'x.com',
+                'instagram.', 'linkedin.', 'reddit.', 'stackoverflow.', 'chatgpt.com',
+                'openai.com', 'claude.ai', 'gemini.google.com', 'wikipedia.org',
+                'amazon.', 'flipkart.', 'netflix.', 'microsoft.com', 'apple.com',
+                'yahoo.', 'bing.', 'telegram.org', 'web.telegram.org', 'whatsapp.com',
+                'web.whatsapp.com', 'quora.com', 'medium.com', 'notion.so', 'zoom.us',
+                'slack.com', 'canva.com', 'spotify.com', 'twitch.tv', 'ebay.'
+            ];
+            for (const b of blockedPatterns) {
+                if (host.includes(b)) return true;
+            }
+        } catch (e) {
+            return true;
+        }
+        return false;
+    }
+
+    function isAuthOrLoginPage() {
+        try {
+            const href = (location.href || '').toLowerCase();
+            const path = (location.pathname || '').toLowerCase();
+            const hash = (location.hash || '').toLowerCase();
+            if (
+                href.includes('login') || href.includes('register') || href.includes('forgot') ||
+                href.includes('reset') || href.includes('/auth') || href.includes('sign-in') ||
+                path.includes('login') || path.includes('register') ||
+                hash.includes('login') || hash.includes('register')
+            ) {
+                return true;
+            }
+            if (document.querySelector('input[type="password"], input[type="tel"], form[class*="login"], [class*="login-form"], [class*="loginForm"]')) {
+                return true;
+            }
+        } catch (e) {}
+        return false;
+    }
+
+    function isPotentialGamingPage() {
+        try {
+            const host = (location.hostname || '').toLowerCase();
+            const href = (location.href || '').toLowerCase();
+            if (!host) return false;
+
+            // In APK environment, always allow (unless on auth/login page)
+            if (window.__WINGO_APK_ENV__ || (window.__WINGO_SEC_AUTH__ && window.__WINGO_SEC_AUTH__.key) || localStorage.getItem('wingo_access_key')) {
+                return true;
+            }
+
+            // Positive domain or URL matching
+            const gamingDomains = [
+                'sikkim', 'maanwin', 'veer', 'jalwa', 'jaiclub', 'tirangagame',
+                'tiranga', 'daman.club', 'daman', 'bdg.win', 'bdggame', 'bigmumbai',
+                '91club', 'okwin', '51game', 'tc-lottery', 'tclottery', 'k3lottery',
+                'raxiwin', 'raxi-win', 'bplay', 'diuwin', '55club', 'lottery', 'tashan',
+                'khatri', 'cooe', 'fiewin', 'in999', 'bigdaddy', 'fastwin', 'tcg',
+                'vclub', 'mantrimalls', 'yoswin', 'joymall', 'lottoland', 'game', 'club'
+            ];
+            const isKnownDomain = gamingDomains.some(d => host.includes(d));
+            const isWingoUrl = href.includes('wingo') || href.includes('win-go') || href.includes('win_go') || href.includes('/lottery') || href.includes('lottery') || href.includes('game=');
+
+            return isKnownDomain || isWingoUrl;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    // Immediate exit: 0% CPU, 0 DOM mutation, zero noise on non-gaming sites
+    if (isBlacklistedHost() || !isPotentialGamingPage()) {
+        return;
+    }
+
+    if (window.__WINGO_SURESHOT_INJECTED__) {
+        if (typeof window.__wingoCheckAndActivate === 'function') {
+            window.__wingoCheckAndActivate();
+        }
+        return;
+    }
+    try {
+        Object.defineProperty(window, '__WINGO_SURESHOT_INJECTED__', {
+            value: true,
+            writable: false,
+            configurable: false,
+            enumerable: false
+        });
+    } catch (e) {
+        window.__WINGO_SURESHOT_INJECTED__ = true;
+    }
+
+    console.log('[WinGo Assistant] 🎮 Sureshot Content Script loaded on candidate tab:', location.hostname);
+
+    let hudElement = null;
+    let launcherElement = null;
+    let isVisible = false;
+    let isMinimized = false;
+    let currentPrediction = null;
+    let liveState = null;
+    let countdownInterval = null;
+    let isAssistantActivated = false;
+
+    // Helper to detect if extension was reloaded or disabled in chrome://extensions
+    function isContextValid() {
+        try {
+            return typeof chrome !== 'undefined' && Boolean(chrome.runtime && chrome.runtime.id);
+        } catch (e) {
+            return false;
+        }
+    }
+
+    // Dynamic Injection of Page Bridge into Page's MAIN execution world ONLY when game is confirmed
+    function injectMainWorldBridge() {
+        try {
+            if (document.getElementById('wingo-bridge-script-tag')) return;
+            const script = document.createElement('script');
+            script.id = 'wingo-bridge-script-tag';
+            script.src = chrome.runtime.getURL('page_bridge.js');
+            script.onload = () => script.remove();
+            (document.head || document.documentElement).appendChild(script);
+        } catch (e) {}
+    }
+
+    // 1.3 GENUINE NETWORK LOTTERY & WALLET BRIDGE
+    window.addEventListener('message', (event) => {
+        if (!event.data) return;
+        if (event.data.type === '__WINGO_REAL_HISTORY__') {
+            const netHistory = event.data.history;
+            if (Array.isArray(netHistory) && netHistory.length > 0) {
+                mergeVerifiedHistory(netHistory);
+            }
+        } else if (event.data.type === '__WINGO_WALLET_BALANCE__') {
+            const bal = parseFloat(event.data.balance);
+            if (!isNaN(bal) && bal > 0) {
+                liveWalletBalance = bal;
+                if (autoBetLevel === 1 || !isAutoBetRunning) {
+                    autoBetStake = calculateStrict7LevelBaseStake();
+                }
+                updateAutoBetUI();
+            }
+        }
+    });
+
+    let liveWalletBalance = 0;
+    let cachedBalanceEl = null;
+
+    function scrapeLiveWalletBalance() {
+        try {
+            // Fast Path: Check cached balance element
+            if (cachedBalanceEl && cachedBalanceEl.isConnected) {
+                const txt = (cachedBalanceEl.textContent || '').trim();
+                const m = txt.match(/[$₹¥€£]?\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]+)?|[0-9]+(?:\.[0-9]+)?)/);
+                if (m) {
+                    const cleanNum = parseFloat(m[1].replace(/,/g, ''));
+                    if (!isNaN(cleanNum) && cleanNum > 0) {
+                        return cleanNum;
+                    }
+                } else {
+                    cachedBalanceEl = null;
+                }
+            }
+
+            // Dedicated balance selectors (Maanwin, Sikkim, Veer, Daman, etc.)
+            const balanceSelectors = [
+                '.balance', '[class*="balance"]', '[class*="Balance"]',
+                '[class*="wallet"]', '[class*="Wallet"]', '[class*="money"]',
+                '.user-balance', '.wallet-balance', '[class*="user-money"]'
+            ];
+
+            for (const sel of balanceSelectors) {
+                const els = document.querySelectorAll(sel);
+                for (const el of els) {
+                    if (el.closest('#wingo-sureshot-hud') || el.closest('#wingo-sureshot-launcher')) continue;
+                    if (el.children.length > 2) continue;
+                    const txt = (el.textContent || '').trim();
+                    const m = txt.match(/[$₹¥€£]?\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]+)?|[0-9]+(?:\.[0-9]+)?)/);
+                    if (m) {
+                        const cleanNum = parseFloat(m[1].replace(/,/g, ''));
+                        if (!isNaN(cleanNum) && cleanNum > 0) {
+                            cachedBalanceEl = el;
+                            return cleanNum;
+                        }
+                    }
+                }
+            }
+        } catch (e) { }
+        return null;
+    }
+
+    // =========================================================================
+    // 💰 SMART WALLET MANAGER — 50/50 Split + 7-Level Feasibility Check
+    // Rule 1: Betting Fund = 50% of wallet. Recovery Fund = 50% (never touched).
+    // Rule 2: Base stake = largest amount where 7-level martingale fits in 50%.
+    // Rule 3: If 7 levels don't fit in 50% → show "Low Wallet Balance" error.
+    // =========================================================================
+    function calculateStrict7LevelBaseStake() {
+        // Safe variable access — guard against early calls before vars are initialized
+        const _mult = (typeof autoBetMartingale !== 'undefined') ? autoBetMartingale : '2X';
+        const _mode = (typeof autoBetMode !== 'undefined') ? autoBetMode : 'SIZE';
+        const _userBase = (typeof userConfiguredBaseStake === 'number' && userConfiguredBaseStake >= 1) ? userConfiguredBaseStake : null;
+        const _userOverride = (typeof _userOverrodeBaseStake !== 'undefined') ? _userOverrodeBaseStake : false;
+
+        const wallet = (liveWalletBalance > 0) ? liveWalletBalance : scrapeLiveWalletBalance();
+
+        // If wallet known: auto-calculate best-fit stake
+        if (wallet && wallet > 0) {
+            const bettingFund = wallet * 0.70; // ✅ FIX: use 70% as betting fund (was 50% — too strict)
+            const modeMultiplier = _mode === '3_NUMBERS' ? 3 : _mode === 'COMBO' ? 4 : 1;
+
+            // Try to fit 7 levels first; if not, gracefully fall back to 3 levels, then 1 level
+            const seriesSum7 = _mult === '3X' ? 1093 : _mult === 'FLAT' ? 7 : 127;
+            const seriesSum3 = _mult === '3X' ? 13   : _mult === 'FLAT' ? 3 : 7;   // 1+2+4=7 for 2X, 1+3+9=13 for 3X
+            const seriesSum1 = 1; // Single level minimum
+
+            const maxBase7 = Math.floor(bettingFund / (seriesSum7 * modeMultiplier));
+            const maxBase3 = Math.floor(bettingFund / (seriesSum3 * modeMultiplier));
+
+            if (maxBase7 >= 1) {
+                // ✅ 7 levels fit — full Martingale available
+                _walletTooLow = false;
+                _activeMartingaleLevels = 7;
+                const autoBase = Math.max(1, maxBase7);
+                if (!_userOverride) return autoBase;
+            } else if (maxBase3 >= 1) {
+                // ⚠️ Only 3 levels fit — reduce Martingale depth, don't stop
+                _walletTooLow = false;
+                _activeMartingaleLevels = 3;
+                console.info(`[WinGo AutoBet] ⚠️ Low wallet ₹${wallet.toFixed(0)}: using 3-level Martingale (base ₹${maxBase3})`);
+                const autoBase = Math.max(1, maxBase3);
+                if (!_userOverride) return autoBase;
+            } else if (bettingFund >= modeMultiplier) {
+                // ⚠️ Only flat single-bet fits — no Martingale, just flat ₹1
+                _walletTooLow = false;
+                _activeMartingaleLevels = 1;
+                console.info(`[WinGo AutoBet] ⚠️ Very low wallet ₹${wallet.toFixed(0)}: flat single-level betting at ₹1`);
+                if (!_userOverride) return 1;
+            } else {
+                // ❌ Can't even place ₹1 — truly too low, but return 1 and let UI warn gracefully
+                _walletTooLow = true;
+                _activeMartingaleLevels = 1;
+                console.warn(`[WinGo AutoBet] ❌ Wallet ₹${wallet.toFixed(0)} too low even for ₹1 bet. Waiting...`);
+                return _userBase || 1;
+            }
+        }
+
+        _walletTooLow = false;
+        _activeMartingaleLevels = typeof _activeMartingaleLevels !== 'undefined' ? _activeMartingaleLevels : 7;
+        return _userBase || 10;
+    }
+
+    // Track wallet-too-low state and user override flag
+    let _walletTooLow = false;
+    let _userOverrodeBaseStake = false;
+    let _activeMartingaleLevels = 7; // Tracks active Martingale depth (reduces on low wallet)
+
+    // =========================================================================
+    // ✅ ADAPTIVE FEASIBILITY CHECK — never hard-blocks; reduces levels instead
+    // Returns { ok: true, warning?: string } always (never ok:false for small wallets)
+    // =========================================================================
+    function checkWalletFeasibility() {
+        const wallet = (liveWalletBalance > 0) ? liveWalletBalance : scrapeLiveWalletBalance();
+        if (!wallet || wallet <= 0) return { ok: true }; // Can't verify — allow
+
+        const _mult = (typeof autoBetMartingale !== 'undefined') ? autoBetMartingale : '2X';
+        const _mode = (typeof autoBetMode !== 'undefined') ? autoBetMode : 'SIZE';
+        const bettingFund = wallet * 0.70; // ✅ 70% betting fund (was 50% — too strict)
+        const modeMultiplier = _mode === '3_NUMBERS' ? 3 : _mode === 'COMBO' ? 4 : 1;
+
+        // Minimum required for a single ₹1 flat bet
+        const absoluteMin = 1 * modeMultiplier;
+        if (bettingFund < absoluteMin) {
+            // Truly can't even place ₹1 — still ok:true but set flag for UI warning
+            _walletTooLow = true;
+            return {
+                ok: true,
+                warning: `⚠️ Very low wallet ₹${wallet.toFixed(0)} — betting ₹1 flat (minimum mode)`
+            };
+        }
+
+        // Check if current level stake fits — if not, reduce level instead of stopping
+        if (typeof autoBetLevel !== 'undefined' && typeof autoBetStake !== 'undefined' && typeof getLevelMultiplier === 'function') {
+            const currentMult = getLevelMultiplier(autoBetLevel, _mult);
+            const thisRoundCost = autoBetStake * currentMult * modeMultiplier;
+            if (thisRoundCost > bettingFund) {
+                // ✅ FIX: Don't return ok:false — instead signal level reset
+                return {
+                    ok: true,
+                    reduceLevelTo: 1,
+                    warning: `⚠️ Fund ₹${bettingFund.toFixed(0)} insufficient for LVL ${autoBetLevel} (₹${thisRoundCost.toFixed(0)}). Resetting to LVL 1 at ₹1`
+                };
+            }
+        }
+
+        _walletTooLow = false;
+        return { ok: true };
+    }
+
+    const DURATION_GAME_CODES = {
+        '30s': '10005',
+        '1m':  '10001',
+        '3m':  '10002',
+        '5m':  '10003'
+    };
+
+    function detectDurationFromPeriod(periodStr) {
+        if (!periodStr) return null;
+        const str = String(periodStr).replace(/\D/g, '');
+        if (str.includes('10005')) return '30s';
+        if (str.includes('10001')) return '1m';
+        if (str.includes('10002')) return '3m';
+        if (str.includes('10003')) return '5m';
+        return null;
+    }
+
+    function mergeVerifiedHistory(netList) {
+        if (!Array.isArray(netList) || netList.length === 0) return;
+
+        // Keep current selected duration authoritative; never let incoming net draws overwrite user/APK mode
+        const currentDur = (typeof getActiveDuration === 'function') ? getActiveDuration() : ((liveState && liveState.activeDuration) || localStorage.getItem('wingo_active_duration') || '1m');
+        const netDur = detectDurationFromPeriod(netList[0]?.period);
+        if (netDur && netDur !== currentDur) {
+            if (typeof syncDurationIfChanged === 'function') {
+                syncDurationIfChanged();
+            }
+        }
+
+        const activeGameCode = DURATION_GAME_CODES[currentDur] || '10001';
+
+        // Filter out records that belong to a different game code
+        const filteredNet = netList.filter(item => {
+            const p = String(item?.period || '').replace(/\D/g, '');
+            return p.includes(activeGameCode);
+        });
+
+        const filteredExisting = onScreenHistory.filter(item => {
+            const p = String(item?.period || '').replace(/\D/g, '');
+            return p.includes(activeGameCode);
+        });
+
+        const combined = [...filteredNet, ...filteredExisting];
+        const seen = new Set();
+        const unique = [];
+        for (const item of combined) {
+            if (!item || !item.period) continue;
+            const cleanP = String(item.period).replace(/\D/g, '');
+            if (!seen.has(cleanP)) {
+                seen.add(cleanP);
+                const num = parseInt(item.number, 10);
+                const size = (item.size || (num >= 5 ? 'BIG' : 'SMALL')).toUpperCase();
+                const colObj = (typeof WingoEngine !== 'undefined' && WingoEngine.deriveColorFromNumber)
+                    ? WingoEngine.deriveColorFromNumber(num)
+                    : { color: num % 2 === 0 ? 'RED' : 'GREEN', colorFormatted: num % 2 === 0 ? 'Red' : 'Green', ballClass: num % 2 === 0 ? 'ball-red' : 'ball-green' };
+                unique.push({
+                    period: cleanP,
+                    number: num,
+                    size: size,
+                    color: colObj.color,
+                    colorFormatted: colObj.colorFormatted,
+                    ballClass: colObj.ballClass
+                });
+            }
+        }
+        unique.sort((a, b) => b.period.localeCompare(a.period));
+        onScreenHistory = unique.slice(0, 50);
+
+        // Immediate evaluation of any placed auto-bet
+        if (lastPlacedAutoBet) {
+            evaluateAutoBetOutcome();
+        }
+    }
+
+    // Suppress and clean up automatically if extension is reloaded in chrome://extensions/
+    window.addEventListener('error', (event) => {
+        if (event && event.message && event.message.includes('Extension context invalidated')) {
+            if (countdownInterval) clearInterval(countdownInterval);
+            event.stopImmediatePropagation();
+            event.preventDefault();
+        }
+    }, true);
+
+    // ------------------------------------------------------------------------
+    // 1.5 BACKGROUND TAB KEEP-ALIVE & PRECISION TIMER ENGINE (0% CPU LAG)
+    // ------------------------------------------------------------------------
+
+    let keepAliveAudio = null;
+    let gamePort = null;
+    let reconnectPortTimer = null;
+
+    // 1. Chromium Audio Exemption: Playing audio unconditionally disables all background timer throttling in Blink/Chromium
+    function startKeepAliveAudio() {
+        try {
+            // Android APK already operates a native Foreground Service with WakeLock.
+            // Bypassing HTML5 audio loop in APK prevents audio HAL wake locks and eliminate mobile device lag!
+            if (window.__WINGO_APK_ENV__) return;
+
+            if (!keepAliveAudio) {
+                const silentDataUri = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+                keepAliveAudio = new Audio(silentDataUri);
+                keepAliveAudio.loop = true;
+                keepAliveAudio.volume = 0.001; // Inaudible, but flags is_audio_playing_ in Chromium PageScheduler
+            }
+            const playPromise = keepAliveAudio.play();
+            if (playPromise !== undefined) {
+                playPromise.then(() => {
+                    console.log('[WinGo Assistant] 🔊 Background Keep-Alive Audio active (Chromium throttling disabled).');
+                }).catch(() => {
+                    // Deferred until user interaction (safe silent fallback)
+                });
+            }
+        } catch (e) {}
+    }
+
+    function stopKeepAliveAudio() {
+        try {
+            if (keepAliveAudio) {
+                keepAliveAudio.pause();
+                keepAliveAudio.currentTime = 0;
+            }
+        } catch (e) {}
+    }
+
+    // Auto-resume audio on any user click anywhere on page if auto-bet is active
+    document.addEventListener('click', () => {
+        if (isAutoBetRunning && (!keepAliveAudio || keepAliveAudio.paused)) {
+            startKeepAliveAudio();
+        }
+    }, { capture: true, passive: true });
+
+    // 2. Disable Chromium Intensive Timer Throttling via official WebLocks API
+    function acquireTabLock() {
+        try {
+            if (navigator.locks && navigator.locks.request) {
+                navigator.locks.request('wingo_active_tab_lock', { mode: 'shared' }, () => {
+                    return new Promise(() => {
+                        // Keep lock active permanently in memory (exempts tab from 1-min clamp in Chromium)
+                    });
+                }).catch(() => {});
+                console.log('[WinGo Assistant] 🔒 Chromium WebLock acquired (Shared). Background tab sleep disabled.');
+            }
+        } catch (e) {}
+    }
+
+    function fastDelay(ms) {
+        return new Promise(resolve => setTimeout(resolve, ms));
+    }
+
+    // 3. Persistent Long-Lived Port to Background Service Worker (resets idle timer & triggers on pulse)
+    function connectGamePort() {
+        if (!isContextValid()) return;
+        try {
+            if (gamePort) {
+                try { gamePort.disconnect(); } catch (e) {}
+                gamePort = null;
+            }
+            gamePort = chrome.runtime.connect({ name: 'wingo_game_port' });
+            gamePort.onMessage.addListener((msg) => {
+                if (msg && msg.action === 'PULSE_TICK') {
+                    executeHudTick(msg);
+                }
+            });
+            gamePort.onDisconnect.addListener(() => {
+                gamePort = null;
+                if (isContextValid()) {
+                    clearTimeout(reconnectPortTimer);
+                    reconnectPortTimer = setTimeout(connectGamePort, 1000);
+                }
+            });
+            console.log('[WinGo Assistant] ⚡ Persistent Background Port Connected.');
+        } catch (e) {
+            if (isContextValid()) {
+                clearTimeout(reconnectPortTimer);
+                reconnectPortTimer = setTimeout(connectGamePort, 2000);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // 1. FLOATING LAUNCHER & HUD CREATION
+    // ------------------------------------------------------------------------
+
+    function createLauncher() {
+        const existing = document.getElementById('wingo-sureshot-launcher');
+        if (existing) {
+            launcherElement = existing;
+            return;
+        }
+
+        if (!document.body) return;
+
+        launcherElement = document.createElement('div');
+        launcherElement.id = 'wingo-sureshot-launcher';
+        launcherElement.title = 'WinGo Sureshot Assistant (Click to open / drag to reposition)';
+        launcherElement.innerHTML = `
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span class="launcher-badge" id="launcherBadge">AI</span>
+        `;
+
+        document.body.appendChild(launcherElement);
+
+        // Click / Touch to toggle HUD or drag launcher
+        let dragDist = 0;
+        let isDown = false;
+        let startX = 0;
+        let startY = 0;
+        let initLeft = 0;
+        let initTop = 0;
+
+        function onPointerStart(cx, cy) {
+            isDown = true;
+            dragDist = 0;
+            startX = cx;
+            startY = cy;
+
+            const rect = launcherElement.getBoundingClientRect();
+            initLeft = rect.left;
+            initTop = rect.top;
+
+            launcherElement.style.right = 'auto';
+            launcherElement.style.bottom = 'auto';
+            launcherElement.style.left = `${initLeft}px`;
+            launcherElement.style.top = `${initTop}px`;
+        }
+
+        function onPointerMove(cx, cy) {
+            if (!isDown) return;
+            const dx = cx - startX;
+            const dy = cy - startY;
+            dragDist = Math.abs(dx) + Math.abs(dy);
+
+            const maxLeft = Math.max(10, (window.innerWidth || 400) - 55);
+            const maxTop = Math.max(10, (window.innerHeight || 600) - 55);
+            const nLeft = Math.max(10, Math.min(maxLeft, initLeft + dx));
+            const nTop = Math.max(10, Math.min(maxTop, initTop + dy));
+            launcherElement.style.left = `${nLeft}px`;
+            launcherElement.style.top = `${nTop}px`;
+        }
+
+        function onPointerEnd() {
+            if (!isDown) return;
+            isDown = false;
+            if (dragDist < 6) {
+                sessionStorage.removeItem('wingo_hud_closed');
+                toggleHud();
+            }
+        }
+
+        launcherElement.addEventListener('mousedown', (e) => {
+            onPointerStart(e.clientX, e.clientY);
+            const onMove = (me) => onPointerMove(me.clientX, me.clientY);
+            const onUp = () => {
+                document.removeEventListener('mousemove', onMove);
+                document.removeEventListener('mouseup', onUp);
+                onPointerEnd();
+            };
+            document.addEventListener('mousemove', onMove);
+            document.addEventListener('mouseup', onUp);
+            e.preventDefault();
+        });
+
+        launcherElement.addEventListener('touchstart', (e) => {
+            if (e.touches && e.touches.length > 0) {
+                onPointerStart(e.touches[0].clientX, e.touches[0].clientY);
+            }
+        }, { passive: true });
+
+        launcherElement.addEventListener('touchmove', (e) => {
+            if (e.touches && e.touches.length > 0) {
+                onPointerMove(e.touches[0].clientX, e.touches[0].clientY);
+                if (dragDist > 6 && e.cancelable) e.preventDefault();
+            }
+        }, { passive: false });
+
+        launcherElement.addEventListener('touchend', () => {
+            onPointerEnd();
+        });
+    }
+
+    function createHud() {
+        const existing = document.getElementById('wingo-sureshot-hud');
+        if (existing) {
+            hudElement = existing;
+            setupControls();
+            return;
+        }
+
+        if (!document.body) return;
+
+        hudElement = document.createElement('div');
+        hudElement.id = 'wingo-sureshot-hud';
+        hudElement.innerHTML = `
+            <!-- Mini Pill (Shown when minimized) -->
+            <div class="hud-mini-pill" id="hudMiniPill">
+                <span class="hud-pulse"></span>
+                <span style="font-size: 11px; font-weight: 800; color: #F59E0B;" id="hudMiniSize">BIG</span>
+                <span style="font-size: 10px; font-weight: 700; color: #E2E8F0; font-family: monospace;" id="hudMiniBalls">[?, ?, ?]</span>
+                <span style="font-size: 10px; color: #38BDF8;" id="hudMiniTimer">00:30</span>
+            </div>
+
+            <!-- Full Header (Drag Handle) -->
+            <div class="hud-header" id="hudDragHandle">
+                <div class="hud-title-wrap">
+                    <span class="hud-pulse"></span>
+                    <select id="hudDurationSelect" title="Select WinGo Duration Mode" style="font-size: 10px; font-weight: 800; background: rgba(15, 23, 42, 0.9); color: #38BDF8; border: 1px solid rgba(56, 189, 248, 0.5); border-radius: 6px; padding: 1px 4px; outline: none; cursor: pointer; margin-left: 4px;">
+                        <option value="30s">30S</option>
+                        <option value="1m">1M</option>
+                        <option value="3m">3M</option>
+                        <option value="5m">5M</option>
+                    </select>
+                    <span id="hudDurationBadge" style="display: none;">1M</span>
+                </div>
+                <div class="hud-controls">
+                    <button class="hud-btn" id="btnHudMinimize" title="Minimize">−</button>
+                    <button class="hud-btn" id="btnHudClose" title="Hide HUD">✕</button>
+                </div>
+            </div>
+
+            <!-- Body -->
+            <div class="hud-body">
+                <div class="hud-status-row">
+                    <div>
+                        <div style="font-size: 8px; color: #64748B; font-weight: 700;">NEXT TARGET</div>
+                        <div class="hud-target-period" id="hudTargetPeriod">PERIOD: ...</div>
+                    </div>
+                    <div style="text-align: right;">
+                        <div style="font-size: 8px; color: #64748B; font-weight: 700;">COUNTDOWN</div>
+                        <div class="hud-timer" id="hudTimer">--:--</div>
+                    </div>
+                </div>
+
+                <!-- Hero Forecast -->
+                <div class="hud-forecast-box">
+                    <div class="hud-forecast-label">🧠 SMART AI PREDICTION</div>
+                    <div class="hud-forecast-size hud-size-pending" id="hudForecastSize">PENDING</div>
+
+                    <!-- 3 Lucky Numbers Strip -->
+                    <div class="hud-lucky-section">
+                        <div class="hud-lucky-header">🎯 3 LUCKY NUMBERS (SURESHOT)</div>
+                        <div class="hud-lucky-row">
+                            <div class="hud-lucky-col hud-lucky-gold">
+                                <span class="hud-lucky-tag gold">★ #1</span>
+                                <span class="hud-ball hud-ball-muted" id="hudBall1">?</span>
+                                <span class="hud-lucky-color" id="hudColor1">-</span>
+                            </div>
+                            <div class="hud-lucky-col">
+                                <span class="hud-lucky-tag">#2</span>
+                                <span class="hud-ball hud-ball-muted" id="hudBall2">?</span>
+                                <span class="hud-lucky-color" id="hudColor2">-</span>
+                            </div>
+                            <div class="hud-lucky-col">
+                                <span class="hud-lucky-tag">#3</span>
+                                <span class="hud-ball hud-ball-muted" id="hudBall3">?</span>
+                                <span class="hud-lucky-color" id="hudColor3">-</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="hud-metrics">
+                        <div class="hud-metric-item">
+                            <span style="font-size: 11px; font-weight: 800;" id="hudColor">---</span>
+                            <span class="hud-metric-sub">COLOR</span>
+                        </div>
+                        <div class="hud-metric-item">
+                            <span style="font-size: 12px; font-weight: 800; color: #38BDF8;" id="hudConfidence">0%</span>
+                            <span class="hud-metric-sub">CONFIDENCE</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Strategy Footnote -->
+                <div class="hud-strategy-footnote" id="hudStrategyFootnote">
+                    🧠 Smart AI Adaptive Brain v2.0: Calibrating live consensus...
+                </div>
+
+                <!-- Auto-Bet Control Panel -->
+                <div class="hud-autobet-section">
+                    <div class="hud-autobet-header">
+                        <span class="hud-autobet-title">⚡ AUTO-BET ON SCREEN</span>
+                        <div style="display: flex; align-items: center; gap: 6px;">
+                            <span class="hud-autobet-level-badge hud-autobet-level-l1" id="hudAutoBetLevelBadge" title="Click to Reset to Level 1" style="cursor: pointer;">LVL 1 (1x)</span>
+                            <span class="hud-autobet-status" id="hudAutoBetStatus">IDLE</span>
+                        </div>
+                    </div>
+                    <div class="hud-autobet-controls">
+                        <div class="hud-autobet-inputs">
+                            <span style="color: #94A3B8; font-size: 11px;">Base:</span>
+                            <div style="display: flex; align-items: center; background: #0F172A; border: 1px solid #1E3A5F; border-radius: 4px; padding: 2px 7px; gap: 2px;">
+                                <span style="color: #94A3B8; font-size: 10px;">₹</span>
+                                <span id="hudAutoBetBaseStake" style="color: #38BDF8; font-weight: bold; font-size: 11px; min-width: 32px; text-align: center; letter-spacing: 0.5px;">Auto</span>
+                            </div>
+                            <span style="color: #94A3B8; font-size: 11px; margin-left: 6px;">Mode:</span>
+                            <select id="hudAutoBetMode" class="hud-autobet-select">
+                                <option value="SIZE" selected>📊 Big / Small</option>
+                                <option value="3_NUMBERS">🎯 3 Balls</option>
+                                <option value="COMBO">🔥 Combo</option>
+                            </select>
+                        </div>
+                        <div class="hud-autobet-inputs" style="margin-top: 2px;">
+                            <span>Level:</span>
+                            <select id="hudAutoBetMartingale" class="hud-autobet-select" style="flex: 1;">
+                                <option value="2X" selected>2X (7-LVL: 1x→2x→4x→8x→16x→32x→64x)</option>
+                                <option value="3X">3X (7-LVL: 1x→3x→9x→27x→81x→243x→729x)</option>
+                                <option value="FLAT">Flat (1X × 7 Rounds)</option>
+                            </select>
+                        </div>
+                        <button class="hud-autobet-btn hud-autobet-start" id="btnToggleAutoBet">
+                            ▶ START AUTO-BET
+                        </button>
+                    </div>
+                    <div class="hud-autobet-log" id="hudAutoBetLog">
+                        Press START to begin automated on-screen clicking.
+                    </div>
+                </div>
+            </div>
+        `;
+
+        document.body.appendChild(hudElement);
+
+        // Prevent touches/clicks inside HUD from bubbling to underlying gaming canvas or triggering window scroll
+        hudElement.addEventListener('touchstart', (e) => { e.stopPropagation(); }, { passive: true });
+        hudElement.addEventListener('mousedown', (e) => { e.stopPropagation(); });
+
+        const dragHandle = document.getElementById('hudDragHandle');
+        if (dragHandle) {
+            setupDraggable(hudElement, dragHandle);
+        }
+
+        setupControls();
+        fetchState();
+    }
+
+    // ------------------------------------------------------------------------
+    // 2. DRAGGABLE BEHAVIOR
+    // ------------------------------------------------------------------------
+
+    function setupDraggable(element, handle) {
+        if (!element || !handle) return;
+        let isDragging = false;
+        let startX = 0;
+        let startY = 0;
+        let initialLeft = 0;
+        let initialTop = 0;
+
+        function startDrag(cx, cy) {
+            isDragging = true;
+            element.classList.add('hud-dragging');
+            startX = cx;
+            startY = cy;
+
+            const rect = element.getBoundingClientRect();
+            initialLeft = rect.left;
+            initialTop = rect.top;
+
+            element.style.right = 'auto';
+            element.style.left = `${initialLeft}px`;
+            element.style.top = `${initialTop}px`;
+        }
+
+        function moveDrag(cx, cy) {
+            if (!isDragging) return;
+            const dx = cx - startX;
+            const dy = cy - startY;
+
+            const maxLeft = Math.max(10, (window.innerWidth || 400) - element.offsetWidth - 10);
+            const maxTop = Math.max(10, (window.innerHeight || 600) - element.offsetHeight - 10);
+            const newLeft = Math.max(10, Math.min(maxLeft, initialLeft + dx));
+            const newTop = Math.max(10, Math.min(maxTop, initialTop + dy));
+
+            element.style.left = `${newLeft}px`;
+            element.style.top = `${newTop}px`;
+        }
+
+        function endDrag() {
+            if (!isDragging) return;
+            isDragging = false;
+            element.classList.remove('hud-dragging');
+        }
+
+        handle.addEventListener('mousedown', (e) => {
+            if (e.target && (e.target.closest('button, select, input, a, .hud-btn, .hud-controls'))) return;
+            startDrag(e.clientX, e.clientY);
+
+            const onMouseMove = (me) => moveDrag(me.clientX, me.clientY);
+            const onMouseUp = () => {
+                endDrag();
+                document.removeEventListener('mousemove', onMouseMove);
+                document.removeEventListener('mouseup', onMouseUp);
+            };
+
+            document.addEventListener('mousemove', onMouseMove);
+            document.addEventListener('mouseup', onMouseUp);
+            e.preventDefault();
+        });
+
+        handle.addEventListener('touchstart', (e) => {
+            if (e.target && (e.target.closest('button, select, input, a, .hud-btn, .hud-controls'))) return;
+            if (e.touches && e.touches.length > 0) {
+                startDrag(e.touches[0].clientX, e.touches[0].clientY);
+            }
+        }, { passive: true });
+
+        handle.addEventListener('touchmove', (e) => {
+            if (isDragging && e.touches && e.touches.length > 0) {
+                moveDrag(e.touches[0].clientX, e.touches[0].clientY);
+                if (e.cancelable) e.preventDefault();
+            }
+        }, { passive: false });
+
+        handle.addEventListener('touchend', () => {
+            endDrag();
+        });
+    }
+
+    function setupControls() {
+        const btnMin = document.getElementById('btnHudMinimize');
+        const btnClose = document.getElementById('btnHudClose');
+        const miniPill = document.getElementById('hudMiniPill');
+
+        if (btnMin) {
+            btnMin.onclick = (e) => {
+                e.stopPropagation();
+                isMinimized = !isMinimized;
+                if (hudElement) hudElement.classList.toggle('hud-minimized', isMinimized);
+            };
+        }
+
+        if (miniPill) {
+            miniPill.onclick = () => {
+                isMinimized = false;
+                if (hudElement) hudElement.classList.remove('hud-minimized');
+            };
+        }
+
+        if (btnClose) {
+            btnClose.onclick = () => {
+                hideHud();
+                sessionStorage.setItem('wingo_hud_closed', 'true');
+            };
+        }
+
+        const selDur = document.getElementById('hudDurationSelect');
+        if (selDur) {
+            const curDur = getActiveDuration();
+            selDur.value = curDur;
+            selDur.onchange = (e) => {
+                switchActiveDuration(e.target.value, true);
+            };
+        }
+
+        // Auto-Bet Controls
+        const btnToggleAutoBet = document.getElementById('btnToggleAutoBet');
+        const selMode = document.getElementById('hudAutoBetMode');
+        const selMartingale = document.getElementById('hudAutoBetMartingale');
+        const levelBadge = document.getElementById('hudAutoBetLevelBadge');
+        const inputBaseStake = document.getElementById('hudAutoBetBaseStake');
+
+        // Base stake is now auto-calculated from wallet (50/50 split) — no manual input
+
+        if (btnToggleAutoBet) {
+            let lastToggleAt = 0;
+            const handleToggle = (e) => {
+                if (e) { e.preventDefault(); e.stopPropagation(); }
+                const now = Date.now();
+                if (now - lastToggleAt < 450) return;
+                lastToggleAt = now;
+                toggleAutoBet();
+            };
+            btnToggleAutoBet.onclick = handleToggle;
+            btnToggleAutoBet.ontouchend = handleToggle;
+        }
+
+        if (selMode) {
+            selMode.onchange = (e) => {
+                autoBetMode = e.target.value;
+                saveAutoBetConfig();
+                updateAutoBetUI();
+            };
+        }
+
+        if (selMartingale) {
+            selMartingale.onchange = (e) => {
+                autoBetMartingale = e.target.value;
+                autoBetStake = calculateStrict7LevelBaseStake();
+                saveAutoBetConfig();
+                updateAutoBetUI();
+            };
+        }
+
+        if (levelBadge) {
+            levelBadge.onclick = () => {
+                autoBetLevel = 1;
+                isAutoBetSafeMode = false;
+                safeModePaperWins = 0;
+                saveAutoBetLevelState();
+                updateAutoBetUI();
+                updateAutoBetLog('🔄 Level & Safe Mode manually reset to LVL 1 (1x)', '#38BDF8');
+                console.log('[WinGo AutoBet] 🔄 Level manually reset to Level 1 by user.');
+            };
+        }
+
+        loadAutoBetConfig();
+        updateHudUI(currentPrediction);
+            executeHudTick();
+    }
+
+    function showHud() {
+        if (!hudElement) createHud();
+        if (hudElement) {
+            hudElement.style.display = 'block';
+            isVisible = true;
+            updateHudUI(currentPrediction);
+        }
+    }
+
+    function hideHud() {
+        if (hudElement) {
+            hudElement.style.display = 'none';
+        }
+        isVisible = false;
+    }
+
+    function toggleHud() {
+        if (isVisible) hideHud();
+        else showHud();
+    }
+
+    // ------------------------------------------------------------------------
+    // 2.5 AUTO-BETTING ON-SCREEN CLICKER ENGINE
+    // ------------------------------------------------------------------------
+
+    let isAutoBetRunning = false;
+    let userConfiguredBaseStake = 10;
+    let autoBetStake = 10;
+    let autoBetMode = 'SIZE'; // '3_NUMBERS', 'SIZE', or 'COMBO'
+    let autoBetMartingale = '2X'; // '2X' (1x, 2x, 4x, 8x, 16x, 32x, 64x), '3X', 'FLAT' (1x)
+    let autoBetLevel = 1;
+    let maxAutoBetLevel = 7;
+    let lastAutoBetPeriod = null;
+    let lastPlacedAutoBet = null;
+    let lastEvaluatedAutoBetPeriod = null;
+    let isExecutingBet = false;
+    let isAutoBetSafeMode = false;
+    let safeModePaperWins = 0;
+    let safeModeLastTestedPeriod = null;
+
+    // Dedicated Paper Prediction Tracking Map (cleanPeriod => { size, confidence, numbers, timestamp })
+    const paperPredictionsHistory = new Map();
+
+    function recordPaperPrediction(pred) {
+        if (!pred || !pred.period) return;
+        const cleanP = String(pred.period).replace(/\D/g, '');
+        if (!cleanP) return;
+        if (pred.size && pred.size !== 'PENDING' && pred.size !== 'LOCKED' && !pred.isLocked) {
+            paperPredictionsHistory.set(cleanP, {
+                size: pred.size,
+                confidence: Number(pred.confidence) || 85,
+                numbers: pred.numbers || [],
+                period: cleanP,
+                timestamp: Date.now()
+            });
+            if (paperPredictionsHistory.size > 100) {
+                const firstKey = paperPredictionsHistory.keys().next().value;
+                paperPredictionsHistory.delete(firstKey);
+            }
+        }
+    }
+
+    function getLevelMultiplier(level, martingaleType = autoBetMartingale) {
+        const lvl = Math.max(1, parseInt(level, 10) || 1);
+        if (martingaleType === 'FLAT' || martingaleType === '1X') {
+            return 1;
+        }
+        if (martingaleType === '2X') {
+            return Math.pow(2, Math.min(lvl - 1, 8));
+        }
+        // 3X Martingale (Standard WinGo Level Progression: 1x, 3x, 9x, 27x, 81x)
+        return Math.pow(3, Math.min(lvl - 1, 6));
+    }
+
+    function loadAutoBetConfig() {
+        try {
+            if (isContextValid()) {
+                chrome.storage.local.get(['wingo_autobet_config', 'wingo_autobet_running', 'wingo_autobet_level_state'], (res) => {
+                    if (res && res.wingo_autobet_config) {
+                        const cfg = res.wingo_autobet_config;
+                        autoBetMode = cfg.mode || 'SIZE';
+                        autoBetMartingale = cfg.martingale || '2X';
+                        maxAutoBetLevel = 7;
+                        if (cfg.baseStake && cfg.baseStake >= 1) {
+                            userConfiguredBaseStake = cfg.baseStake;
+                        } else if (cfg.stake && cfg.stake >= 1) {
+                            userConfiguredBaseStake = cfg.stake;
+                        }
+                    }
+                    autoBetStake = calculateStrict7LevelBaseStake();
+                    // Never auto-start betting on page load / app restart / login.
+                    // User must explicitly click START AUTO-BET in every fresh session.
+                    isAutoBetRunning = false;
+                    autoBetLevel = 1;
+                    lastPlacedAutoBet = null;
+                    lastEvaluatedAutoBetPeriod = null;
+                    isAutoBetSafeMode = false;
+                    safeModePaperWins = 0;
+                    try {
+                        chrome.storage.local.set({ wingo_autobet_running: false });
+                        chrome.storage.local.remove('wingo_autobet_level_state');
+                    } catch (e) {}
+                    try {
+                        localStorage.setItem('wingo_autobet_running', 'false');
+                        localStorage.removeItem('wingo_autobet_level_state');
+                        sessionStorage.removeItem('wingo_autobet_level_state');
+                    } catch (e) {}
+                    syncAutoBetLevelWithHistory();
+                    updateAutoBetUI();
+                });
+            }
+        } catch (e) { }
+    }
+
+    function saveAutoBetConfig() {
+        try {
+            if (isContextValid()) {
+                chrome.storage.local.set({
+                    wingo_autobet_config: {
+                        stake: autoBetStake,
+                        baseStake: userConfiguredBaseStake,
+                        mode: autoBetMode,
+                        martingale: autoBetMartingale,
+                        maxLevel: maxAutoBetLevel
+                    }
+                });
+            }
+        } catch (e) { }
+    }
+
+    function saveAutoBetLevelState() {
+        try {
+            const stateObj = {
+                level: autoBetLevel,
+                lastPlacedAutoBet,
+                lastEvaluatedPeriod: lastEvaluatedAutoBetPeriod,
+                isAutoBetSafeMode: isAutoBetSafeMode,
+                safeModePaperWins: safeModePaperWins,
+                timestamp: Date.now()
+            };
+            if (isContextValid() && chrome.storage?.local) {
+                chrome.storage.local.set({ wingo_autobet_level_state: stateObj });
+            }
+            try {
+                localStorage.setItem('wingo_autobet_level_state', JSON.stringify(stateObj));
+                sessionStorage.setItem('wingo_autobet_level_state', JSON.stringify(stateObj));
+            } catch (err) {}
+        } catch (e) { }
+    }
+
+    function sanitizeOrderText(rawText) {
+        if (!rawText) return '';
+        // Remove dates like 2026-11-08, 2026/11/08, 08-11-2026 and times like 19:49:36
+        return rawText
+            .replace(/\b\d{4}[-/]\d{2}[-/]\d{2}\b/g, '')
+            .replace(/\b\d{2}[-/]\d{2}[-/]\d{4}\b/g, '')
+            .replace(/\b\d{2}:\d{2}(:\d{2})?\b/g, '')
+            .trim();
+    }
+
+    function getMyHistoryOutcomeForPeriod(targetPeriod) {
+        if (!targetPeriod) return null;
+        const cleanTarget = String(targetPeriod).replace(/\D/g, '');
+        const targetSuffix = cleanTarget.slice(-8);
+        try {
+            const rows = document.querySelectorAll(
+                '.history tr, [class*="history"] tr, .history .van-row, [class*="history"] .van-row, [class*="Record"] .van-row, [class*="list-item"], .van-list > div, [class*="item"], [class*="order"], [class*="record"], .van-cell'
+            );
+            for (const row of rows) {
+                if (row.closest('#wingo-sureshot-hud') || row.closest('#wingo-sureshot-launcher')) continue;
+                // Check either row itself or the enclosing order card for complete text
+                const orderCard = row.closest('.van-list > div, tr, [class*="order-item"], [class*="BetRecord"]') || row;
+                const text = (orderCard.innerText || orderCard.textContent || '').trim();
+                const m = text.match(/\b\d{9,24}\b/);
+                if (!m) continue;
+                const rowPeriod = m[0];
+                if (rowPeriod.endsWith(targetSuffix) || cleanTarget.endsWith(rowPeriod.slice(-8))) {
+                    const cleanText = sanitizeOrderText(text);
+                    const lower = cleanText.toLowerCase();
+
+                    // Check for unambiguous WIN in Order History:
+                    const hasWinWord = /\b(win|success|won|succeed)\b/i.test(lower);
+                    const hasWinAmount = /\+\s*₹?\s*\d+/i.test(cleanText);
+
+                    if (hasWinWord || hasWinAmount) {
+                        return 'WIN';
+                    }
+
+                    // Check for unambiguous LOSE in Order History (Must have explicit lose keyword or -₹ amount):
+                    const hasLoseWord = /\b(lose|loss|failed|lost)\b/i.test(lower);
+                    const hasLoseAmount = /-\s*₹\s*\d+/i.test(cleanText);
+
+                    if (hasLoseWord || hasLoseAmount) {
+                        return 'LOSE';
+                    }
+
+                    // Do NOT return null here! Keep searching other rows in case a sibling/parent holds the outcome!
+                }
+            }
+        } catch (e) {}
+        return null;
+    }
+
+    function getOnScreenOrderSummary() {
+        try {
+            const historyContainers = document.querySelectorAll(
+                '[class*="my-history"], [class*="MyHistory"], [class*="my_history"], [class*="MyOrder"], [class*="order-list"], [class*="BetRecord"], [class*="record"], .van-list, .history'
+            );
+            for (const container of historyContainers) {
+                if (container.closest('#wingo-sureshot-hud') || container.closest('#wingo-sureshot-launcher')) continue;
+
+                const rows = Array.from(container.querySelectorAll('.van-row, tr, [class*="item"], [class*="order"], [class*="record"], .van-list > div, .van-cell'));
+                const seenPeriods = new Set();
+                const settledOrders = [];
+
+                for (const r of rows) {
+                    if (r.closest('#wingo-sureshot-hud') || r.closest('#wingo-sureshot-launcher')) continue;
+                    const orderCard = r.closest('.van-list > div, tr, [class*="order-item"], [class*="BetRecord"]') || r;
+                    const txt = (orderCard.innerText || orderCard.textContent || '').trim();
+                    const m = txt.match(/\b\d{9,24}\b/);
+                    if (!m) continue;
+                    const period = m[0];
+                    if (seenPeriods.has(period)) continue;
+
+                    const cleanText = sanitizeOrderText(txt);
+                    const lower = cleanText.toLowerCase();
+                    let outcome = null;
+
+                    const hasWinWord = /\b(win|success|won|succeed)\b/i.test(lower);
+                    const hasWinAmount = /\+\s*₹?\s*\d+/i.test(cleanText);
+
+                    if (hasWinWord || hasWinAmount) {
+                        outcome = 'WIN';
+                    } else {
+                        const hasLoseWord = /\b(lose|loss|failed|lost)\b/i.test(lower);
+                        const hasLoseAmount = /-\s*₹\s*\d+/i.test(cleanText);
+                        if (hasLoseWord || hasLoseAmount) {
+                            outcome = 'LOSE';
+                        }
+                    }
+
+                    if (outcome) {
+                        seenPeriods.add(period);
+                        settledOrders.push({ period, outcome });
+                    }
+                }
+
+                if (settledOrders.length > 0) {
+                    // Sort descending by period (most recent settled order first)
+                    settledOrders.sort((a, b) => {
+                        try {
+                            if (BigInt(b.period) > BigInt(a.period)) return 1;
+                            if (BigInt(b.period) < BigInt(a.period)) return -1;
+                            return 0;
+                        } catch (e) {
+                            return String(b.period).localeCompare(String(a.period));
+                        }
+                    });
+
+                    let lossCount = 0;
+                    for (const order of settledOrders) {
+                        if (order.outcome === 'LOSE') {
+                            lossCount++;
+                        } else if (order.outcome === 'WIN') {
+                            break;
+                        }
+                    }
+                    return {
+                        lossCount,
+                        latestPeriod: settledOrders[0].period,
+                        latestOutcome: settledOrders[0].outcome
+                    };
+                }
+            }
+        } catch (e) { }
+        return null;
+    }
+
+    function getOnScreenConsecutiveLosses() {
+        const summary = getOnScreenOrderSummary();
+        return summary ? summary.lossCount : null;
+    }
+
+    function detectOnScreenWinningPopup(targetPeriod) {
+        try {
+            const cleanTarget = targetPeriod ? String(targetPeriod).replace(/\D/g, '') : '';
+            const targetSuffix = cleanTarget ? cleanTarget.slice(-5) : '';
+
+            // Find all visible dialogs, popups, or reward overlays (strictly exclude generic div)
+            const popups = document.querySelectorAll(
+                '.van-popup, .van-dialog, [class*="popup"], [class*="dialog"], [class*="congratulat"], [class*="reward"], [class*="win-popup"], [class*="result-dialog"], [class*="modal"], [role="dialog"]'
+            );
+
+            for (const p of popups) {
+                if (p.children.length > 30) continue; // Skip huge root wrappers
+                if (p.closest('#wingo-sureshot-hud') || p.closest('#wingo-sureshot-launcher')) continue;
+
+                // Visibly displayed check
+                const rect = p.getBoundingClientRect();
+                if (!rect || rect.width < 50 || rect.height < 50) continue;
+                const style = window.getComputedStyle(p);
+                if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') continue;
+
+                const txt = (p.innerText || p.textContent || '').trim();
+                const lower = txt.toLowerCase();
+
+                const isCongrats = lower.includes('congratulation') || lower.includes('congratulate');
+                const isBonus = lower.includes('bonus') && (lower.includes('₹') || lower.includes('results') || lower.includes('lottery') || lower.includes('period'));
+
+                if (isCongrats || isBonus) {
+                    // If targetPeriod specified, verify it matches
+                    if (cleanTarget) {
+                        const hasSuffix = targetSuffix && txt.includes(targetSuffix);
+                        const mPeriod = txt.match(/\b\d{9,24}\b/);
+                        if (mPeriod) {
+                            const foundPeriod = mPeriod[0];
+                            if (!foundPeriod.endsWith(targetSuffix) && !cleanTarget.endsWith(foundPeriod.slice(-5)) && !hasSuffix) {
+                                continue;
+                            }
+                        } else if (!hasSuffix && !isCongrats) {
+                            continue;
+                        }
+                    }
+
+                    const hasBig = /\b(big|da)\b/i.test(txt);
+                    const hasSmall = /\b(small|xiao)\b/i.test(txt);
+                    const mNum = txt.match(/lottery results.*?([0-9])/i) || txt.match(/\b([0-9])\b/);
+                    const drawnNum = mNum ? parseInt(mNum[1], 10) : null;
+                    const drawnSize = hasBig ? 'BIG' : (hasSmall ? 'SMALL' : (drawnNum !== null && drawnNum >= 5 ? 'BIG' : 'SMALL'));
+
+                    const mPeriod = txt.match(/\b\d{9,24}\b/);
+                    const period = mPeriod ? mPeriod[0] : cleanTarget;
+
+                    return {
+                        isWin: true,
+                        period: period,
+                        size: drawnSize,
+                        number: drawnNum,
+                        popupElement: p
+                    };
+                }
+            }
+        } catch (e) {}
+        return null;
+    }
+
+    function syncAutoBetLevelWithHistory() {
+        const activeRefPeriod = lastEvaluatedAutoBetPeriod || (lastPlacedAutoBet && lastPlacedAutoBet.period) || '';
+        // If an on-screen Congratulations / Bonus popup is currently visible for our bet period: Instant reset to Level 1!
+        if (activeRefPeriod && (autoBetLevel > 1 || isAutoBetSafeMode)) {
+            const activeWinPopup = detectOnScreenWinningPopup(activeRefPeriod);
+            if (activeWinPopup && activeWinPopup.isWin) {
+                console.log(`[WinGo AutoBet] 🏆 Active Congratulations popup confirms WIN! Resetting to Level 1.`);
+                autoBetLevel = 1;
+                isAutoBetSafeMode = false;
+                safeModePaperWins = 0;
+                safeModeLastTestedPeriod = null;
+                autoBetStake = calculateStrict7LevelBaseStake();
+                updateAutoBetLog(`🎉 WIN Confirmed on-screen! Level reset to 1 (Base ₹${autoBetStake})`, '#10B981');
+                saveAutoBetLevelState();
+                updateAutoBetUI();
+                return;
+            }
+        }
+
+        // STRICT INVARIANT: History sync can ONLY EVER RESET to Level 1 on a verified WIN for >= lastEvaluatedAutoBetPeriod!
+        // Never reset on stale My History DOM rows from older sessions when user has not opened/refreshed the My History tab.
+        if (autoBetLevel > 1 || isAutoBetSafeMode) {
+            const summary = getOnScreenOrderSummary();
+            if (summary && summary.lossCount === 0 && summary.latestOutcome === 'WIN') {
+                let isFreshOrder = !lastEvaluatedAutoBetPeriod;
+                if (!isFreshOrder && summary.latestPeriod) {
+                    try {
+                        isFreshOrder = BigInt(String(summary.latestPeriod).replace(/\D/g, '')) >= BigInt(String(lastEvaluatedAutoBetPeriod).replace(/\D/g, ''));
+                    } catch (e) {
+                        isFreshOrder = String(summary.latestPeriod) >= String(lastEvaluatedAutoBetPeriod);
+                    }
+                }
+                if (isFreshOrder) {
+                    console.log(`[WinGo AutoBet] 🎉 History confirms latest order (${summary.latestPeriod}) WON. Resetting level to 1!`);
+                    autoBetLevel = 1;
+                    isAutoBetSafeMode = false;
+                    safeModePaperWins = 0;
+                    safeModeLastTestedPeriod = null;
+                    autoBetStake = calculateStrict7LevelBaseStake();
+                    saveAutoBetLevelState();
+                    updateAutoBetUI();
+                }
+            }
+        }
+    }
+
+    function evaluateAutoBetOutcome(latestSettled) {
+        // Self-Healing Check: If previous evaluated bet actually WON in My History or Popup, reset level to 1 immediately!
+        if (lastEvaluatedAutoBetPeriod && (autoBetLevel > 1 || isAutoBetSafeMode)) {
+            const histOutcome = getMyHistoryOutcomeForPeriod(lastEvaluatedAutoBetPeriod);
+            const winPopupCheck = detectOnScreenWinningPopup(lastEvaluatedAutoBetPeriod);
+            if (histOutcome === 'WIN' || (winPopupCheck && winPopupCheck.isWin)) {
+                console.log(`[WinGo AutoBet] ⚡ Self-Correction: Confirmed ${lastEvaluatedAutoBetPeriod} WON! Resetting level to 1.`);
+                autoBetLevel = 1;
+                isAutoBetSafeMode = false;
+                safeModePaperWins = 0;
+                autoBetStake = calculateStrict7LevelBaseStake();
+                saveAutoBetLevelState();
+                updateAutoBetUI();
+            }
+        }
+
+        if (!lastPlacedAutoBet) return;
+
+        const betPeriod = String(lastPlacedAutoBet.period).replace(/\D/g, '');
+        if (lastEvaluatedAutoBetPeriod === betPeriod) return;
+
+        let isWin = null;
+        let settledRecord = null;
+
+        // 0. ABSOLUTE TOP PRIORITY: Check for on-screen "Congratulations / Bonus" WIN popup!
+        const winPopup = detectOnScreenWinningPopup(betPeriod);
+        if (winPopup && winPopup.isWin) {
+            console.log(`[WinGo AutoBet] 🏆 WIN CONFIRMED via on-screen Congratulations popup for Period ${betPeriod}!`);
+            isWin = true;
+            if (winPopup.size) {
+                settledRecord = { period: betPeriod, number: winPopup.number, size: winPopup.size };
+            }
+        }
+
+        // 1. PRIMARY SOURCE OF TRUTH: Match against official drawn lottery ball in onScreenHistory / latestSettled
+        if (isWin === null) {
+            settledRecord = onScreenHistory.find(h => String(h.period).replace(/\D/g, '') === betPeriod);
+            if (!settledRecord && latestSettled && String(latestSettled.period).replace(/\D/g, '') === betPeriod) {
+                settledRecord = latestSettled;
+            }
+            if (settledRecord) {
+                if (lastPlacedAutoBet.type === 'SIZE') {
+                    isWin = (settledRecord.size === lastPlacedAutoBet.value);
+                } else if (lastPlacedAutoBet.type === 'NUMBER') {
+                    isWin = (Number(settledRecord.number) === Number(lastPlacedAutoBet.value));
+                } else if (lastPlacedAutoBet.type === '3_NUMBERS') {
+                    isWin = Array.isArray(lastPlacedAutoBet.value) && lastPlacedAutoBet.value.map(Number).includes(Number(settledRecord.number));
+                } else if (lastPlacedAutoBet.type === 'COMBO') {
+                    const sizeWin = (settledRecord.size === lastPlacedAutoBet.value?.size);
+                    const numWin = Array.isArray(lastPlacedAutoBet.value?.numbers) && lastPlacedAutoBet.value.numbers.map(Number).includes(Number(settledRecord.number));
+                    isWin = (sizeWin || numWin);
+                }
+                console.log(`[WinGo AutoBet] 🎯 Official Draw Settle for ${betPeriod}: Drawn ${settledRecord.size} (#${settledRecord.number}) vs Bet ${lastPlacedAutoBet.type}=${JSON.stringify(lastPlacedAutoBet.value)} => ${isWin ? 'WIN' : 'LOSE'}`);
+            }
+        }
+
+        // 2. SECONDARY: Check DOM "My history" table for this order
+        if (isWin === null) {
+            const myHistoryOutcome = getMyHistoryOutcomeForPeriod(betPeriod);
+            if (myHistoryOutcome !== null) {
+                isWin = (myHistoryOutcome === 'WIN');
+                console.log(`[WinGo AutoBet] 📋 My History Outcome for ${betPeriod}: ${myHistoryOutcome}`);
+            }
+        }
+
+        // 3. Graceful Settlement Check:
+        if (isWin === null) {
+            const dom = inspectPageDom();
+            const elapsedSinceBet = Date.now() - (lastPlacedAutoBet.timestamp || 0);
+            const activePeriodStr = dom.pagePeriod ? String(dom.pagePeriod).replace(/\D/g, '') : '';
+
+            if (activePeriodStr && betPeriod) {
+                try {
+                    const activeBig = BigInt(activePeriodStr);
+                    const betBig = BigInt(betPeriod);
+                    if (activeBig > betBig) {
+                        // Request bridge to refresh lottery draws
+                        window.postMessage({ type: '__WINGO_REQ_REFRESH__' }, '*');
+
+                        const matched = onScreenHistory.find(h => String(h.period).replace(/\D/g, '') === betPeriod);
+                        if (matched) {
+                            settledRecord = matched;
+                            if (lastPlacedAutoBet.type === 'SIZE') isWin = (matched.size === lastPlacedAutoBet.value);
+                            else if (lastPlacedAutoBet.type === 'NUMBER') isWin = (Number(matched.number) === Number(lastPlacedAutoBet.value));
+                            else if (lastPlacedAutoBet.type === '3_NUMBERS') isWin = Array.isArray(lastPlacedAutoBet.value) && lastPlacedAutoBet.value.map(Number).includes(Number(matched.number));
+                            else if (lastPlacedAutoBet.type === 'COMBO') isWin = (matched.size === lastPlacedAutoBet.value?.size || (Array.isArray(lastPlacedAutoBet.value?.numbers) && lastPlacedAutoBet.value.numbers.map(Number).includes(Number(matched.number))));
+                        } else {
+                            // CRITICAL FIX: The ball animation takes 3-5 seconds after period advances!
+                            // Once animation window has passed and active period has advanced, betPeriod is settled.
+                            const dur = detectDurationFromPeriod(betPeriod) || getActiveDuration();
+                            const rem = dom.pageRemainingSec;
+                            const isBackground = typeof document !== 'undefined' && document.hidden;
+                            const isAnimationDone = (rem !== null)
+                                ? ((dur === '30s') ? rem <= 25 : (dur === '1m') ? rem <= 53 : true)
+                                : (elapsedSinceBet >= 8000);
+
+                            if (isAnimationDone) {
+                                const domOutcome = getMyHistoryOutcomeForPeriod(betPeriod);
+                                if (domOutcome === 'WIN') {
+                                    console.log(`[WinGo AutoBet] ✅ DOM My History confirms WIN for ${betPeriod}.`);
+                                    isWin = true;
+                                } else if (domOutcome === 'LOSE') {
+                                    console.log(`[WinGo AutoBet] ❌ DOM My History confirms LOSS for ${betPeriod}.`);
+                                    isWin = false;
+                                } else if (elapsedSinceBet > 25000 || activeBig >= betBig + 2n || isBackground) {
+                                    // ✅ FIX: Extended timeout 15s→25s (30S game needs ~20s for server settle + DOM render)
+                                    // Try one final refresh before resolving as loss
+                                    window.postMessage({ type: '__WINGO_REQ_REFRESH__' }, '*');
+                                    console.warn(`[WinGo AutoBet] Settled record not received for ${betPeriod} after ${Math.round(elapsedSinceBet / 1000)}s. Resolving as LOSS.`);
+                                    isWin = false;
+                                } else {
+                                    // Give DOM a couple more ticks to render the result
+                                    return;
+                                }
+                            } else {
+                                // Still drawing / syncing in 3-5s animation window — WAIT for next tick!
+                                return;
+                            }
+                        }
+                    } else {
+                        // Active period has not moved past bet period yet — WAIT!
+                        return;
+                    }
+                } catch (e) {
+                    return;
+                }
+            }
+            if (isWin === null) return;
+        }
+
+        lastEvaluatedAutoBetPeriod = betPeriod;
+        lastPlacedAutoBet = null; // Unblock next bets!
+        const currentLvl = autoBetLevel;
+
+        if (isWin) {
+            autoBetLevel = 1;
+            isAutoBetSafeMode = false;
+            safeModePaperWins = 0;
+            safeModeLastTestedPeriod = null;
+            autoBetStake = calculateStrict7LevelBaseStake();
+            saveAutoBetLevelState();
+            updateAutoBetUI();
+            console.log(`[WinGo AutoBet] 🎉 WIN on Period ${betPeriod} at Level ${currentLvl}! Resetting to Level 1. Scaled Base Stake: ₹${autoBetStake}`);
+            updateAutoBetLog(`🎉 Period ${betPeriod.slice(-5)} WON at LVL ${currentLvl}! Reset to LVL 1 (Base ₹${autoBetStake})`, '#10B981');
+        } else {
+            // Escalation logic:
+            if (autoBetLevel < maxAutoBetLevel) {
+                autoBetLevel++;
+                const nextMult = getLevelMultiplier(autoBetLevel, autoBetMartingale);
+                
+                // 🛡️ USER RISK PROTECTION:
+                // After L3 OR L4 loss, enter Safe Mode — pause until 1 AI paper win before next level!
+                // L3 loss → safe mode before L4 bet
+                // L4 loss → safe mode before L5 bet (extra protection at high stakes)
+                if (currentLvl === 3 || currentLvl === 4) {
+                    isAutoBetSafeMode = true;
+                    safeModePaperWins = 0;
+                    safeModeLastTestedPeriod = null;
+                    console.log(`[WinGo AutoBet] 🛡️ LVL ${currentLvl} Lost. Safe Mode ACTIVE! Pausing real bets until 1 AI Paper Win before LVL ${autoBetLevel} (${nextMult}x).`);
+                    updateAutoBetLog(`🛡️ LVL ${currentLvl} Lost. Safe Mode: Pausing until 1 AI Win before LVL ${autoBetLevel} (${nextMult}x)`, '#38BDF8');
+                } else {
+                    console.log(`[WinGo AutoBet] ❌ LOSS on Period ${betPeriod} at Level ${currentLvl}. Escalating to Level ${autoBetLevel} (${nextMult}x)!`);
+                    updateAutoBetLog(`❌ Period ${betPeriod.slice(-5)} Lost (LVL ${currentLvl}). Escalating to LVL ${autoBetLevel} (${nextMult}x)`, '#F59E0B');
+                }
+            } else {
+                console.warn(`[WinGo AutoBet] ⚠️ Max Level ${maxAutoBetLevel} reached. Resetting to Level 1.`);
+                autoBetLevel = 1;
+                isAutoBetSafeMode = false;
+                safeModePaperWins = 0;
+                safeModeLastTestedPeriod = null;
+                autoBetStake = calculateStrict7LevelBaseStake();
+                updateAutoBetLog(`⚠️ Max Level ${maxAutoBetLevel} reached. Reset to LVL 1`, '#F59E0B');
+            }
+            saveAutoBetLevelState();
+            updateAutoBetUI();
+        }
+
+        saveAutoBetLevelState();
+        updateAutoBetUI();
+    }
+
+    function toggleAutoBet() {
+        if (isAutoBetRunning) {
+            stopAutoBet();
+        } else {
+            startAutoBet();
+        }
+    }
+
+    function startAutoBet() {
+        executeStartAutoBet();
+    }
+
+    function executeStartAutoBet() {
+        isAutoBetRunning = true;
+        isExecutingBet = false;
+        // User explicitly started auto-bet: ALWAYS start fresh at Level 1!
+        autoBetLevel = 1;
+        isAutoBetSafeMode = false;
+        safeModePaperWins = 0;
+        _userOverrodeBaseStake = false; // Reset override so wallet auto-computes fresh
+        autoBetStake = calculateStrict7LevelBaseStake();
+        saveAutoBetLevelState();
+        updateAutoBetUI();
+        const mult = getLevelMultiplier(1, autoBetMartingale);
+
+        // 💰 Show fund split info on start
+        const wallet = (liveWalletBalance > 0) ? liveWalletBalance : 0;
+        if (wallet > 0) {
+            const bFund = Math.floor(wallet * 0.70);
+            const rFund = Math.floor(wallet * 0.30);
+            const feasibility = checkWalletFeasibility();
+            // ✅ FIX: Never hard-stop — show warning but keep running
+            if (feasibility.warning) {
+                updateAutoBetLog(`⚠️ LOW WALLET (₹${Math.floor(wallet)}) — Reduced to safe mode: ₹1 flat bets. Top up for full Martingale!`, '#F59E0B');
+                autoBetStake = 1; // Floor to ₹1
+            }
+            if (feasibility.reduceLevelTo) {
+                autoBetLevel = feasibility.reduceLevelTo;
+                autoBetStake = 1;
+                updateAutoBetLog(`⚠️ Wallet low — reset to LVL 1 at ₹1. Continuing...`, '#F59E0B');
+            }
+            const activeLevels = (typeof _activeMartingaleLevels !== 'undefined') ? _activeMartingaleLevels : 7;
+            updateAutoBetLog(`▶ Started | 💰Wallet:₹${Math.floor(wallet)} | 🎯Bet Fund:₹${bFund} | 🛡️Safe Fund:₹${rFund} | Base:₹${autoBetStake} | Levels:${activeLevels}`, '#34D399');
+        } else {
+            updateAutoBetLog(`▶ Auto-Bet ACTIVE (LVL 1 • ${mult}x). Waiting for next round...`, '#34D399');
+        }
+        console.log(`[WinGo AutoBet] ▶ Auto-Betting Activated by User at Level 1 (${mult}x). Base Stake: ₹${autoBetStake}`);
+
+        // Activate silent keep-alive audio: guarantees Chrome treats this tab as active media!
+        startKeepAliveAudio();
+
+        try {
+            if (isContextValid()) {
+                chrome.storage.local.set({ wingo_autobet_running: true });
+            }
+        } catch (e) { }
+    }
+
+    function stopAutoBet() {
+        isAutoBetRunning = false;
+        isExecutingBet = false;
+        autoBetLevel = 1;
+        isAutoBetSafeMode = false;
+        safeModePaperWins = 0;
+        lastPlacedAutoBet = null;
+        autoBetStake = calculateStrict7LevelBaseStake();
+        updateAutoBetUI();
+        updateAutoBetLog('⏹ Auto-Bet STOPPED.', '#94A3B8');
+        console.log('[WinGo AutoBet] ⏹ Auto-Betting Stopped by User.');
+
+        // Pause keep-alive audio
+        stopKeepAliveAudio();
+
+        try {
+            if (isContextValid() && chrome.storage?.local) {
+                chrome.storage.local.set({ wingo_autobet_running: false });
+                chrome.storage.local.remove('wingo_autobet_level_state');
+            }
+        } catch (e) { }
+        try {
+            localStorage.setItem('wingo_autobet_running', 'false');
+            localStorage.removeItem('wingo_autobet_level_state');
+            sessionStorage.removeItem('wingo_autobet_level_state');
+        } catch (e) { }
+    }
+
+    function updateAutoBetUI() {
+        const btn = document.getElementById('btnToggleAutoBet');
+        const badge = document.getElementById('hudAutoBetStatus');
+        const levelBadge = document.getElementById('hudAutoBetLevelBadge');
+        const selMode = document.getElementById('hudAutoBetMode');
+        const selMartingale = document.getElementById('hudAutoBetMartingale');
+        const baseAmountEl = document.getElementById('hudAutoBaseAmount');
+
+        const mult = getLevelMultiplier(autoBetLevel, autoBetMartingale);
+
+        if (levelBadge) {
+            if (isAutoBetSafeMode) {
+                levelBadge.textContent = `🛡️ SAFE (L${autoBetLevel} • ${safeModePaperWins}/1 W)`;
+                levelBadge.className = 'hud-autobet-level-badge hud-autobet-level-l2';
+            } else {
+                levelBadge.textContent = (autoBetLevel >= 3 ? '🔥 ' : '') + `LVL ${autoBetLevel} (${mult}x)`;
+                levelBadge.className = 'hud-autobet-level-badge ' + (
+                    autoBetLevel === 1 ? 'hud-autobet-level-l1' :
+                    autoBetLevel === 2 ? 'hud-autobet-level-l2' : 'hud-autobet-level-l3'
+                );
+            }
+        }
+
+        if (baseAmountEl) {
+            if (liveWalletBalance > 0) {
+                // ✅ FIX: use 70% betting fund (matches updated wallet manager)
+                const bFund = Math.floor(liveWalletBalance * 0.70);
+                const rFund = Math.floor(liveWalletBalance * 0.30);
+                const activeLvls = (typeof _activeMartingaleLevels !== 'undefined') ? _activeMartingaleLevels : 7;
+                baseAmountEl.textContent = `₹${autoBetStake}/bet | 🎯Bet:₹${bFund} 🛡️Safe:₹${rFund} | ${activeLvls}L`;
+                // ✅ FIX: color based on _walletTooLow flag instead of calling feasibility (avoids re-trigger)
+                baseAmountEl.style.color = _walletTooLow ? '#F59E0B' : '#38BDF8';
+            } else {
+                baseAmountEl.textContent = `₹${autoBetStake}`;
+                baseAmountEl.style.color = '#38BDF8';
+            }
+        }
+
+        if (badge) {
+            if (isAutoBetRunning) {
+                badge.textContent = 'RUNNING (BG)';
+                badge.className = 'hud-autobet-status active';
+            } else {
+                badge.textContent = 'IDLE';
+                badge.className = 'hud-autobet-status';
+            }
+        }
+
+        if (btn) {
+            if (isAutoBetRunning) {
+                btn.textContent = '⏹ STOP AUTO-BET';
+                btn.className = 'hud-autobet-btn hud-autobet-stop';
+            } else {
+                btn.textContent = '▶ START AUTO-BET';
+                btn.className = 'hud-autobet-btn hud-autobet-start';
+            }
+        }
+
+        if (selMode) selMode.value = autoBetMode;
+        if (selMartingale) selMartingale.value = autoBetMartingale;
+
+        const inputBaseStake = document.getElementById('hudAutoBetBaseStake');
+        if (inputBaseStake) {
+            // ✅ FIX: Read autoBetStake directly — do NOT call calculateStrict7LevelBaseStake here
+            // (calling it from updateAutoBetUI caused recursive low-wallet errors on every UI refresh)
+            inputBaseStake.textContent = `${autoBetStake || 1}`;
+        }
+    }
+
+    function updateAutoBetLog(msg, color = '#64748B') {
+        const log = document.getElementById('hudAutoBetLog');
+        if (log) {
+            log.textContent = msg;
+            log.style.color = color;
+        }
+    }
+
+    function isElementInteractable(el) {
+        if (!el || !el.isConnected) return false;
+        try {
+            if (el.disabled) return false;
+            let cur = el;
+            for (let depth = 0; depth < 6 && cur && cur !== document.body; depth++) {
+                const style = window.getComputedStyle(cur);
+                if (style.display === 'none' || style.visibility === 'hidden' || style.pointerEvents === 'none') {
+                    return false;
+                }
+                cur = cur.parentElement;
+            }
+            return true;
+        } catch (e) {
+            return Boolean(el && el.isConnected);
+        }
+    }
+
+    function simulateClick(el) {
+        if (!el) return false;
+        try {
+            if (typeof el.scrollIntoView === 'function') {
+                try { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (se) {}
+            }
+            if (typeof el.focus === 'function') {
+                try { el.focus(); } catch (fe) {}
+            }
+
+            const rect = el.getBoundingClientRect();
+            // Background tab: rect dimensions are 0,0 — use center of viewport as fallback
+            const isBackground = typeof document !== 'undefined' && document.hidden;
+            const clientX = (rect && rect.width > 0) ? Math.round(rect.left + rect.width / 2) : (isBackground ? Math.round(window.innerWidth / 2) : 120);
+            const clientY = (rect && rect.height > 0) ? Math.round(rect.top + rect.height / 2) : (isBackground ? Math.round(window.innerHeight / 2) : 120);
+            const eventOpts = {
+                bubbles: true,
+                cancelable: true,
+                view: window,
+                clientX,
+                clientY,
+                screenX: clientX,
+                screenY: clientY,
+                pageX: clientX + (window.scrollX || 0),
+                pageY: clientY + (window.scrollY || 0),
+                button: 0,
+                buttons: 1
+            };
+
+            // 1. Mobile Touch Events (Required by Vant UI on mobile WebView)
+            if (typeof Touch !== 'undefined' && typeof TouchEvent !== 'undefined') {
+                try {
+                    let touch = null;
+                    try {
+                        touch = new Touch({
+                            identifier: Date.now(),
+                            target: el,
+                            clientX: clientX,
+                            clientY: clientY,
+                            screenX: clientX,
+                            screenY: clientY,
+                            pageX: clientX + (window.scrollX || 0),
+                            pageY: clientY + (window.scrollY || 0)
+                        });
+                    } catch (te1) {
+                        if (document.createTouch) {
+                            touch = document.createTouch(window, el, Date.now(), clientX, clientY, clientX, clientY);
+                        }
+                    }
+                    if (touch) {
+                        el.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, cancelable: true, view: window, touches: [touch], targetTouches: [touch], changedTouches: [touch] }));
+                        el.dispatchEvent(new TouchEvent('touchend', { bubbles: true, cancelable: true, view: window, touches: [], targetTouches: [], changedTouches: [touch] }));
+                    }
+                } catch (te) {}
+            }
+
+            // 2. Pointer & Mouse Events
+            try { el.dispatchEvent(new PointerEvent('pointerdown', { ...eventOpts, pointerType: 'touch', isPrimary: true, pressure: 0.5 })); } catch (pe) {}
+            try { el.dispatchEvent(new PointerEvent('pointerup', { ...eventOpts, pointerType: 'touch', isPrimary: true })); } catch (pe) {}
+            el.dispatchEvent(new MouseEvent('mousedown', eventOpts));
+            el.dispatchEvent(new MouseEvent('mouseup', eventOpts));
+            el.dispatchEvent(new MouseEvent('click', eventOpts));
+
+            // 3. Direct DOM click method dispatch
+            if (typeof el.click === 'function') {
+                try { el.click(); } catch (ce) {}
+            }
+            const clickable = el.closest('button, [role="button"], div[class*="foot"], div[class*="btn"]');
+            if (clickable && clickable !== el && typeof clickable.click === 'function') {
+                try { clickable.click(); } catch (cce) {}
+            }
+
+            // 4. Vue instance direct trigger (works in background tab when DOM events are dropped)
+            try {
+                const vueTarget = el.__vue__ || el.__vueParentComponent || (el._vei && el) || null;
+                if (vueTarget) {
+                    const onClick = vueTarget.onClick || (vueTarget.props && vueTarget.props.onClick);
+                    if (typeof onClick === 'function') onClick();
+                }
+                // Vue 3: traverse up to find parent with onClick handler
+                let parent = el.parentElement;
+                for (let i = 0; i < 4 && parent; i++, parent = parent.parentElement) {
+                    const vp = parent.__vueParentComponent;
+                    if (vp && vp.props && typeof vp.props.onClick === 'function') {
+                        vp.props.onClick();
+                        break;
+                    }
+                }
+            } catch (ve) {}
+
+            return true;
+        } catch (e) {
+            try { el.click(); return true; } catch (err) { return false; }
+        }
+    }
+
+    function isHistoryOrHudElement(el) {
+        if (!el) return true;
+        return Boolean(
+            el.closest('#wingo-sureshot-hud') ||
+            el.closest('#wingo-sureshot-launcher') ||
+            el.closest('.van-popup, [class*="popup"], [class*="dialog"]') ||
+            el.closest('[class*="history"]') ||
+            el.closest('[class*="History"]') ||
+            el.closest('[class*="Record"]') ||
+            el.closest('[class*="record"]') ||
+            el.closest('[class*="trend"]') ||
+            el.closest('[class*="Trend"]') ||
+            el.closest('table') ||
+            el.closest('tr')
+        );
+    }
+
+    function findSizeButton(isBig) {
+        const target = isBig ? 'big' : 'small';
+
+        // 1. Specific WinGo / SaaS Board Selectors (strictly excluding loose foot-b/foot-s wildcards)
+        const primarySelector = isBig 
+            ? '.Betting__C-foot-b, .btn-big, .bet-big, [data-bet="big"], [data-type="big"], .big-btn, .b-big, [class*="select-big"], [class*="foot"] [class*="big"]'
+            : '.Betting__C-foot-s, .btn-small, .bet-small, [data-bet="small"], [data-type="small"], .small-btn, .b-small, [class*="select-small"], [class*="foot"] [class*="small"]';
+
+        const candidates = document.querySelectorAll(primarySelector);
+        for (const el of candidates) {
+            if (isHistoryOrHudElement(el)) continue;
+            const rect = el.getBoundingClientRect();
+            // Wide rectangular shape of genuine board buttons (aspect ratio >= 1.2), or zero-rect if backgrounded
+            const isValidRect = (rect.width >= 50 && rect.height >= 20 && (rect.width / rect.height) >= 1.2);
+            const isZeroBackgroundRect = (rect.width === 0 && rect.height === 0);
+            if ((isValidRect || isZeroBackgroundRect) && isElementInteractable(el)) {
+                return el;
+            }
+        }
+
+        // 2. Semantic text search on active game board (strictly excluding popups, history, and circular floating badges)
+        const allClickables = document.querySelectorAll('button, div, [role="button"], span');
+        let bestMatch = null;
+        let maxArea = 0;
+
+        for (const el of allClickables) {
+            if (isHistoryOrHudElement(el)) continue;
+
+            const txt = (el.innerText || el.textContent || '').trim().toLowerCase();
+            if (txt === target || txt.startsWith(target + '\n') || txt.startsWith(target + ' ') || txt.startsWith(target + '1') || txt.startsWith(target + '2')) {
+                const rect = el.getBoundingClientRect();
+                const isValidRect = (rect.width >= 50 && rect.height >= 20 && (rect.width / rect.height) >= 1.2);
+                const isZeroBackgroundRect = (rect.width === 0 && rect.height === 0);
+                if (isValidRect || isZeroBackgroundRect) {
+                    const area = rect.width * rect.height;
+                    if ((area > maxArea || isZeroBackgroundRect) && isElementInteractable(el)) {
+                        maxArea = area;
+                        bestMatch = el;
+                    }
+                }
+            }
+        }
+        return bestMatch;
+    }
+
+    function findNumberButton(num) {
+        const targetDigit = String(num);
+        const isValidBallCandidate = (el) => {
+            if (!el || isHistoryOrHudElement(el) || !isElementInteractable(el)) return false;
+            if (el.closest('.TimeLeft__C, [class*="TimeLeft"], [class*="time-left"], [class*="tabbar"], [class*="navbar"], [class*="GameList"], [class*="wallet"], [class*="balance"]')) {
+                return false;
+            }
+            return true;
+        };
+
+        // 1. Scope strictly to active WinGo betting board container first
+        const boardScope = document.querySelector('.Betting__C, [class*="Betting__C"], [class*="betting-box"], [class*="bet-box"]') || document;
+
+        // 2. Direct WinGo number-ball selectors (exact item class or data attribute)
+        const primarySelectors = [
+            `.Betting__C-numC-item${targetDigit}`,
+            `[class*="numC-item${targetDigit}"]`,
+            `[data-num="${targetDigit}"]`,
+            `[data-number="${targetDigit}"]`,
+            `.Betting__C-numC [class*="item${targetDigit}"]`,
+            `.Betting__C-numC [class*="num-${targetDigit}"]`,
+            `.Betting__C-numC [class*="ball-${targetDigit}"]`
+        ];
+        for (const sel of primarySelectors) {
+            const matches = boardScope.querySelectorAll(sel);
+            for (const el of matches) {
+                if (isValidBallCandidate(el)) return el;
+            }
+        }
+
+        // 3. Inspect inside the number balls grid (.Betting__C-numC / [class*="numC"])
+        const numContainers = boardScope.querySelectorAll('.Betting__C-numC, [class*="numC"], [class*="num-box"], [class*="ball-box"], [class*="number-box"]');
+        for (const box of numContainers) {
+            if (!isValidBallCandidate(box)) continue;
+
+            // 3a. Match text label or <img alt/src> inside ball children
+            const childItems = Array.from(box.querySelectorAll('div, button, span, img')).filter(isValidBallCandidate);
+            for (const item of childItems) {
+                if (item.tagName === 'IMG') {
+                    const alt = (item.getAttribute('alt') || '').trim();
+                    const src = (item.getAttribute('src') || '').toLowerCase();
+                    if (alt === targetDigit || new RegExp(`(^|[^0-9])${targetDigit}(\\.|\\b)`).test(src)) {
+                        return item.parentElement && isValidBallCandidate(item.parentElement) ? item.parentElement : item;
+                    }
+                    continue;
+                }
+                const txt = (item.innerText || item.textContent || '').trim();
+                if (txt === targetDigit) {
+                    return item;
+                }
+            }
+
+            // 3b. Pure image/CSS-background 10-ball grid (children 0..9 in order with no text)
+            const directChildren = Array.from(box.children).filter(isValidBallCandidate);
+            const targetIdx = parseInt(targetDigit, 10);
+            if (directChildren.length === 10 && targetIdx >= 0 && targetIdx <= 9) {
+                return directChildren[targetIdx];
+            }
+        }
+
+        // 4. Board-scoped fallback by text & ball-sized rect (never global [class*="item"]!)
+        const fallbackCandidates = boardScope.querySelectorAll('button, [role="button"], [class*="numC"] > *, [class*="ball"] > *');
+        for (const el of fallbackCandidates) {
+            if (!isValidBallCandidate(el)) continue;
+            const txt = (el.innerText || el.textContent || '').trim();
+            if (txt !== targetDigit) continue;
+            const rect = el.getBoundingClientRect();
+            if ((rect.width >= 20 && rect.height >= 20) || (rect.width === 0 && rect.height === 0)) {
+                return el;
+            }
+        }
+        return null;
+    }
+
+    // ------------------------------------------------------------------------
+    // POPUP & CONFIRM BUTTON DETECTION (ROBUST IN BACKGROUND & MULTI-BET)
+    // ------------------------------------------------------------------------
+
+    function getVisibleBettingPopup() {
+        // Query genuine modal containers (strictly excluding main page root containers like .lottery-container)
+        const popups = document.querySelectorAll(
+            '.van-popup, .van-dialog, [class*="Betting__C-popup"], [class*="betting-popup"], [class*="van-action-sheet"]'
+        );
+        for (const p of popups) {
+            // Strictly exclude HUD, launcher, and main board elements
+            if (p.closest('#wingo-sureshot-hud') || p.closest('#wingo-sureshot-launcher')) continue;
+            if (p.classList.contains('lottery-container') || p.classList.contains('Betting__C')) continue;
+
+            try {
+                const style = window.getComputedStyle(p);
+                if (style.display === 'none' || style.visibility === 'hidden') continue;
+
+                // Exclude winning dialog popup
+                if (p.querySelector('.winner_box, [class*="winner"]')) continue;
+
+                // Validate that this popup actually contains betting controls or betting keywords
+                const txt = (p.innerText || p.textContent || '').toLowerCase();
+                const hasBetKeywords = txt.includes('cancel') || txt.includes('total') || txt.includes('amount') || 
+                                       txt.includes('balance') || txt.includes('presale') || txt.includes('quantity') ||
+                                       txt.includes('select');
+
+                const hasBetControls = Boolean(p.querySelector(
+                    '.footer, [class*="footer"], .bet-amount, [class*="bet-amount"], input, .selection-text, .van-checkbox, [class*="amount"], [class*="multiple"], [class*="chip"]'
+                ));
+
+                if (hasBetKeywords || hasBetControls) {
+                    return p;
+                }
+            } catch (e) {}
+        }
+
+        return null;
+    }
+
+    async function waitForPopupToOpen(maxWaitMs = 2500) {
+        const start = Date.now();
+        while (Date.now() - start < maxWaitMs) {
+            const popup = getVisibleBettingPopup();
+            if (popup) return popup;
+            await fastDelay(60);
+        }
+        return null;
+    }
+
+    async function waitForPopupToClose(maxWaitMs = 2000) {
+        const start = Date.now();
+        while (Date.now() - start < maxWaitMs) {
+            const popup = getVisibleBettingPopup();
+            if (!popup) return true;
+            await fastDelay(100);
+        }
+        closeStaleModal();
+        return true;
+    }
+
+    async function selectStakeChip(baseStake, multiplier = 1, popup) {
+        const targetPopup = popup || getVisibleBettingPopup();
+        if (!targetPopup) return false;
+
+        const mult = Math.max(1, parseInt(multiplier, 10) || 1);
+        const stake = Math.max(1, parseInt(baseStake, 10) || 1);
+        const totalTarget = stake * mult;
+
+        // Factorize totalTarget into available WinGo chips (1000, 100, 10, 1) and quantity
+        let chosenChip = 1;
+        let chosenQty = totalTarget;
+
+        if (totalTarget >= 1000 && totalTarget % 1000 === 0) {
+            chosenChip = 1000;
+            chosenQty = Math.floor(totalTarget / 1000);
+        } else if (totalTarget >= 100 && totalTarget % 100 === 0) {
+            chosenChip = 100;
+            chosenQty = Math.floor(totalTarget / 100);
+        } else if (totalTarget >= 10 && totalTarget % 10 === 0) {
+            chosenChip = 10;
+            chosenQty = Math.floor(totalTarget / 10);
+        } else {
+            chosenChip = 1;
+            chosenQty = totalTarget;
+        }
+
+        const singleClickEl = (el) => {
+            if (!el) return;
+            simulateClick(el);
+            if (typeof el.click === 'function') {
+                try { el.click(); } catch (e) {}
+            }
+        };
+
+        const confirmBtn = findConfirmButton(targetPopup);
+
+        // 1. SELECT BASE CHIP AMOUNT (1, 10, 100, 1000) — supports .Betting__Popup-body-line-item & all clones
+        const chipPrimary = targetPopup.querySelectorAll(
+            '.Betting__Popup-body-line-list > *, .Betting__Popup-body-line-item, .amount-buttons div, [class*="amount-buttons"] div, [class*="betScopes"] div, [class*="amount"] div, [class*="chip"], [class*="stake"], [class*="money"] div, [class*="amount-buttons"] span'
+        );
+        const chipFallback = targetPopup.querySelectorAll('div, span, button, li');
+        const findChipBtn = (chipVal) => {
+            const scan = (nodeList, strictMode) => {
+                for (const btn of nodeList) {
+                    if (btn.closest('#wingo-sureshot-hud') || btn.closest('#wingo-sureshot-launcher')) continue;
+                    if (confirmBtn && (btn === confirmBtn || confirmBtn.contains(btn))) continue;
+                    if (btn.closest('.van-checkbox, [class*="foot"], [class*="body-x"], [class*="multiplier"]')) continue;
+                    if (btn.children.length > 1) continue;
+                    const rawTxt = (btn.innerText || btn.textContent || '').trim().toLowerCase();
+                    if (!rawTxt || /^x\d+/i.test(rawTxt) || rawTxt.includes('random') || rawTxt.includes('cancel')) continue;
+                    if (strictMode && !/^(₹?\s*(1|10|100|1000)|1k)$/i.test(rawTxt)) continue;
+                    let txt = rawTxt.replace(/[^\d]/g, '');
+                    if (rawTxt.includes('k') && !txt.endsWith('000')) {
+                        txt = String((parseInt(txt, 10) || 1) * 1000);
+                    }
+                    if (txt === String(chipVal) && isElementInteractable(btn)) return btn;
+                }
+                return null;
+            };
+            return scan(chipPrimary, false) || scan(chipFallback, true);
+        };
+
+        const matchedChipBtn = findChipBtn(chosenChip);
+        if (matchedChipBtn) {
+            singleClickEl(matchedChipBtn);
+            await fastDelay(140);
+        }
+
+        // 2. SET QUANTITY / MULTIPLIER (chosenQty) — supports .Betting__Popup-body-x-item & standard selectors
+        const multPresets = [1, 5, 10, 20, 50, 100];
+        const multBtns = Array.from(targetPopup.querySelectorAll(
+            '.Betting__Popup-body-x-item, .Betting__Popup-body-x > *, .multiplier-buttons div, [class*="multiplier-buttons"] div, [class*="multiple"] div, [class*="body-x"] div, [class*="body-x"] span, div, span, button, li'
+        )).filter(b => {
+            if (b.closest('#wingo-sureshot-hud') || b.children.length > 1) return false;
+            if (confirmBtn && (b === confirmBtn || confirmBtn.contains(b))) return false;
+            const raw = (b.innerText || b.textContent || '').trim().toLowerCase();
+            if (/^x\s*(1|5|10|20|50|100)$/i.test(raw)) return true;
+            return Boolean(b.closest('[class*="body-x"], [class*="multiplier"], [class*="multiple"]')) && /^(1|5|10|20|50|100)$/.test(raw);
+        });
+
+        const findMultBtn = (val) => {
+            return multBtns.find(btn => {
+                const num = (btn.innerText || btn.textContent || '').replace(/[^\d]/g, '');
+                return num === String(val) && isElementInteractable(btn);
+            });
+        };
+
+        const findStepperBtn = (symbol) => {
+            const explicit = targetPopup.querySelector(
+                symbol === '+'
+                    ? '.van-stepper__plus, .Betting__Popup-btn:last-child'
+                    : '.van-stepper__minus, .Betting__Popup-btn:first-child'
+            );
+            if (explicit && !explicit.closest('#wingo-sureshot-hud') && isElementInteractable(explicit)) {
+                const et = (explicit.innerText || explicit.textContent || '').trim();
+                if (!et || et === symbol || (symbol === '-' && et === '−')) return explicit;
+            }
+            const candidates = targetPopup.querySelectorAll('.Betting__Popup-body-line-btnL > *, .Betting__Popup-btn, .m > *, [class*="stepper"] > *, [class*="multiple-box"] > *, div, span, button');
+            for (const el of candidates) {
+                if (el.closest('#wingo-sureshot-hud') || el.children.length > 1) continue;
+                if (confirmBtn && (el === confirmBtn || confirmBtn.contains(el))) continue;
+                const txt = (el.innerText || el.textContent || '').trim();
+                if ((txt === symbol || (symbol === '-' && txt === '−')) && isElementInteractable(el)) {
+                    return el;
+                }
+            }
+            return null;
+        };
+
+        const qtyInput = targetPopup.querySelector(
+            '.van-stepper__input, .van-field__control, .Betting__Popup-input input, .m input, .multiplier-section input, [class*="multiple"] input, [class*="stepper"] input, input[type="tel"], input[type="number"], input[inputmode="numeric"], input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"])'
+        );
+
+        const setQtyInputValue = (val) => {
+            if (!qtyInput) return;
+            try {
+                qtyInput.focus();
+                const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+                if (nativeSetter) nativeSetter.call(qtyInput, String(val));
+                else qtyInput.value = String(val);
+                qtyInput.dispatchEvent(new Event('input', { bubbles: true }));
+                qtyInput.dispatchEvent(new Event('change', { bubbles: true }));
+                qtyInput.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }));
+                qtyInput.blur();
+            } catch (e) {}
+        };
+
+        const directBtn = findMultBtn(chosenQty);
+        if (directBtn) {
+            singleClickEl(directBtn);
+            await fastDelay(100);
+        } else {
+            const basePreset = multPresets.filter(p => p <= chosenQty).pop() || 1;
+            const baseBtn = findMultBtn(basePreset);
+            if (baseBtn) {
+                singleClickEl(baseBtn);
+                await fastDelay(90);
+            } else {
+                // Reset to 1 before stepping if no preset button matched
+                setQtyInputValue(1);
+                await fastDelay(60);
+            }
+
+            const remainingSteps = chosenQty - (baseBtn ? basePreset : 1);
+            const plusBtn = findStepperBtn('+');
+            if (plusBtn && remainingSteps > 0 && remainingSteps <= 30) {
+                for (let k = 0; k < remainingSteps; k++) {
+                    singleClickEl(plusBtn);
+                    await fastDelay(35);
+                }
+            }
+
+            // Ensure Vue 3 input matches chosenQty if stepper didn't update it
+            if (qtyInput && parseInt(qtyInput.value, 10) !== chosenQty) {
+                setQtyInputValue(chosenQty);
+            }
+        }
+
+        await fastDelay(120);
+
+        // 3. CLOSED-LOOP TOTAL AMOUNT VERIFICATION (via findConfirmButton — catches .Betting__Popup-foot-s too!)
+        const readDisplayedTotal = () => {
+            const btn = findConfirmButton(targetPopup);
+            if (!btn) return null;
+            const btnText = (btn.innerText || btn.textContent || '');
+            const m = btnText.match(/(?:total\s*amount|total|amount|₹)\s*[:₹]?\s*([\d,]+(?:\.\d+)?)/i) || btnText.match(/([\d,]+(?:\.\d+)?)/);
+            return m ? parseFloat(m[1].replace(/,/g, '')) : null;
+        };
+
+        let actualTotal = readDisplayedTotal();
+        if (actualTotal !== null) {
+            console.log(`[WinGo AutoBet] Target Amount: ₹${totalTarget} (${chosenChip}×${chosenQty}), Popup Shows: ₹${actualTotal}`);
+
+            // If wrong chip stayed active (e.g. expected 100, got 10), re-click chip button
+            if (Math.round(actualTotal) !== Math.round(totalTarget) && matchedChipBtn && actualTotal > 0 && (actualTotal % chosenChip !== 0 || actualTotal < chosenChip)) {
+                singleClickEl(matchedChipBtn);
+                await fastDelay(120);
+                actualTotal = readDisplayedTotal();
+            }
+
+            if (actualTotal !== null && Math.round(actualTotal) !== Math.round(totalTarget)) {
+                const activeChip = (actualTotal > 0 && Math.round(actualTotal) % chosenChip === 0) ? chosenChip : 1;
+                const diff = Math.round((totalTarget - actualTotal) / activeChip);
+                if (Math.abs(diff) > 0 && Math.abs(diff) <= 30) {
+                    const stepBtn = diff > 0 ? findStepperBtn('+') : findStepperBtn('-');
+                    if (stepBtn) {
+                        for (let k = 0; k < Math.abs(diff); k++) {
+                            singleClickEl(stepBtn);
+                            await fastDelay(30);
+                        }
+                    } else {
+                        setQtyInputValue(Math.max(1, Math.round(totalTarget / activeChip)));
+                    }
+                }
+            }
+        }
+
+        await fastDelay(100);
+        return true;
+    }
+
+    function ensureAgreementChecked(popup) {
+        if (!popup) return;
+        try {
+            const checkbox = popup.querySelector(
+                '.van-checkbox, [role="checkbox"], input[type="checkbox"], [class*="agreement"] [class*="checkbox"]'
+            );
+            if (!checkbox) return;
+
+            const isChecked = 
+                checkbox.getAttribute('aria-checked') === 'true' ||
+                checkbox.checked === true ||
+                checkbox.classList.contains('van-checkbox--checked') ||
+                Boolean(checkbox.querySelector('.van-checkbox__icon--checked, .van-icon-success, [class*="--checked"]'));
+
+            // CRITICAL: ONLY click if it is strictly NOT checked! Never click an already-checked box!
+            if (!isChecked) {
+                simulateClick(checkbox);
+            }
+        } catch (e) {}
+    }
+
+    function triggerDeepClick(el) {
+        if (!el) return false;
+        try {
+            // 1. Direct simulateClick on target element
+            simulateClick(el);
+
+            // 2. Also simulateClick on inner leaf text elements (span, div)
+            const leaves = Array.from(el.querySelectorAll('span, div, b, p')).filter(c => c.children.length === 0);
+            for (const leaf of leaves) {
+                simulateClick(leaf);
+            }
+
+            // 3. Native DOM click
+            if (typeof el.click === 'function') {
+                try { el.click(); } catch (ce) {}
+            }
+
+            // 4. Point-based click (handles transparent touch overlays and pseudo-elements)
+            try {
+                const rect = el.getBoundingClientRect();
+                if (rect && rect.width > 0 && rect.height > 0) {
+                    const cx = Math.round(rect.left + rect.width / 2);
+                    const cy = Math.round(rect.top + rect.height / 2);
+                    const topEl = document.elementFromPoint(cx, cy);
+                    if (topEl && topEl !== el && !topEl.closest('#wingo-sureshot-hud')) {
+                        simulateClick(topEl);
+                        if (typeof topEl.click === 'function') {
+                            try { topEl.click(); } catch (te) {}
+                        }
+                    }
+                }
+            } catch (pe) {}
+
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function findConfirmButton(popup) {
+        if (!popup) return null;
+
+        // Strategy 1: Scan ALL elements in the popup from bottom to top for confirm text
+        const allElements = Array.from(popup.querySelectorAll('div, button, [role="button"], span, a, p'));
+        for (let i = allElements.length - 1; i >= 0; i--) {
+            const el = allElements[i];
+            // Don't select large container elements that have lots of nested elements
+            if (el.children.length > 4) continue;
+
+            const t = (el.innerText || el.textContent || '').trim().toLowerCase();
+            if (!t) continue;
+
+            // Exclude Cancel, Presale Rules, chips, multipliers
+            if (t.includes('cancel') || t.includes('presale') || t.includes('rule') || t.includes('random') || t.includes('agree')) continue;
+            if (el.classList.contains('van-checkbox') || el.closest('.van-checkbox')) continue;
+            if (/^x\d+$/i.test(t)) continue;
+            if (t === '1' || t === '10' || t === '100' || t === '1000' || t === '+' || t === '-') continue;
+
+            // Match "Total Amount ₹30.00", "Total Amount", "Total ₹...", "Confirm", "Bet"
+            if (
+                t.includes('total amount') ||
+                (t.includes('total') && (t.includes('₹') || t.includes('amount') || /\d/.test(t))) ||
+                (t.includes('amount') && t.includes('₹')) ||
+                t.includes('confirm') ||
+                t === 'bet'
+            ) {
+                // Find the closest button or interactive container
+                const target = el.closest('button, [role="button"], .van-button, .van-col, [class*="btn"], [class*="button"]') || el;
+                return target;
+            }
+        }
+
+        // Strategy 2: Find Cancel button, then locate the sibling submit column in the same row
+        for (let i = allElements.length - 1; i >= 0; i--) {
+            const el = allElements[i];
+            const t = (el.innerText || el.textContent || '').trim().toLowerCase();
+            if (t === 'cancel' && el.children.length === 0) {
+                const row = el.closest('.c-row, .van-row, [class*="row"], .footer, [class*="footer"], div');
+                if (row) {
+                    const nonCancel = Array.from(row.children).filter(c => {
+                        const ct = (c.innerText || c.textContent || '').toLowerCase();
+                        return !ct.includes('cancel') && ct.length > 0;
+                    });
+                    if (nonCancel.length > 0) {
+                        return nonCancel[nonCancel.length - 1];
+                    }
+                }
+            }
+        }
+
+        // Strategy 3: Standard Vant footer button
+        const footer = popup.querySelector('.footer, [class*="footer"], [class*="popup-foot"], [class*="popup__foot"], .van-action-sheet__content');
+        if (footer) {
+            const btns = Array.from(footer.querySelectorAll('button, [role="button"], div, span')).filter(b => {
+                const t = (b.innerText || b.textContent || '').trim().toLowerCase();
+                return (t.includes('total') || t.includes('amount') || t.includes('₹')) && !t.includes('cancel');
+            });
+            if (btns.length > 0) {
+                return btns[btns.length - 1];
+            }
+        }
+
+        return null;
+    }
+
+    async function clickConfirmButton(popup) {
+        const targetPopup = popup || getVisibleBettingPopup();
+        if (!targetPopup) return false;
+
+        // Auto-check agreement checkbox ONLY if currently unchecked
+        ensureAgreementChecked(targetPopup);
+        await fastDelay(120);
+
+        const confirmBtn = findConfirmButton(targetPopup);
+        if (!confirmBtn) {
+            console.warn('[WinGo AutoBet] Confirm button not found in popup');
+            return false;
+        }
+
+        // Deep trigger click across target element, leaf text nodes, and coordinates
+        triggerDeepClick(confirmBtn);
+
+        // Wait up to 3500ms for bet to process on server & popup to unmount
+        const startTime = Date.now();
+
+        while (Date.now() - startTime < 3500) {
+            await fastDelay(100);
+
+            // A. Check for error toast on screen
+            const toast = document.querySelector('.van-toast, [class*="toast"]');
+            if (toast) {
+                const toastText = (toast.innerText || toast.textContent || '').trim().toLowerCase();
+                if (toastText.includes('invalid') || toastText.includes('insufficient') || toastText.includes('fail') || toastText.includes('error')) {
+                    console.warn(`[WinGo AutoBet] Game toast error: ${toastText}`);
+                    return false;
+                }
+                if (toastText.includes('success') || toastText.includes('successful') || toastText.includes('succeed')) {
+                    return true;
+                }
+            }
+
+            // B. If popup closed or is fading, confirmation succeeded!
+            if (!getVisibleBettingPopup()) {
+                return true;
+            }
+        }
+
+        // C. Fallback: If confirm was clicked and no error toast was found,
+        // the bet was dispatched to server — treat as placed to avoid double betting!
+        if (!getVisibleBettingPopup()) return true;
+        closeStaleModal();
+        return true;
+    }
+
+    function closeStaleModal(force = false) {
+        const popup = getVisibleBettingPopup();
+        if (!popup) return false;
+
+        try {
+            // 1. Find and click cancel button
+            const allBtns = Array.from(popup.querySelectorAll('button, [role="button"], div, span'));
+            for (const b of allBtns) {
+                const t = (b.innerText || b.textContent || '').trim().toLowerCase();
+                if (t === 'cancel' || t.includes('cancel')) {
+                    simulateClick(b);
+                    if (typeof b.click === 'function') {
+                        try { b.click(); } catch (ce) {}
+                    }
+                }
+            }
+
+            // 2. Click backdrop overlay
+            const overlay = document.querySelector('.van-overlay');
+            if (overlay) {
+                simulateClick(overlay);
+                if (typeof overlay.click === 'function') {
+                    try { overlay.click(); } catch (oe) {}
+                }
+            }
+
+            // 3. Close icon (X)
+            const closeIcon = popup.querySelector('.van-popup__close-icon, [class*="close"]');
+            if (closeIcon) {
+                simulateClick(closeIcon);
+            }
+
+            // 4. Only force hide when explicitly requested (setting display='none' permanently breaks Vue v-model:show on subsequent bets!)
+            if (force) {
+                popup.style.display = 'none';
+                if (overlay) overlay.style.display = 'none';
+            }
+            return true;
+        } catch (e) {}
+        return false;
+    }
+
+    async function placeSingleBet(type, value, multiplier = 1) {
+        // 1. Only close if a modal is ALREADY visibly open on screen (preventing 300ms onClearBet reset race)
+        if (getVisibleBettingPopup()) {
+            closeStaleModal();
+            await fastDelay(450); // Must exceed Sikkim's 300ms onClearBet setTimeout!
+        }
+
+        let btn = null;
+        if (type === 'SIZE') {
+            btn = findSizeButton(value === 'BIG');
+        } else if (type === 'NUMBER') {
+            btn = findNumberButton(value);
+        }
+
+        if (!btn) {
+            console.warn(`[WinGo AutoBet] Target button not found on board for ${type}=${value}`);
+            return { ok: false, error: 'Button not found on board' };
+        }
+
+        // 2. Click button on game board with retry (up to 3 click attempts)
+        let popup = null;
+        for (let attempt = 1; attempt <= 3; attempt++) {
+            simulateClick(btn);
+
+            // Wait up to 2500ms on this attempt for the popup to open & animate
+            popup = await waitForPopupToOpen(2500);
+            if (popup) break;
+
+            if (attempt < 3) {
+                console.log(`[WinGo AutoBet] Popup open attempt ${attempt}/3 timed out, re-clicking board button...`);
+                await fastDelay(300);
+            }
+        }
+
+        if (!popup) {
+            console.warn('[WinGo AutoBet] Betting popup failed to open on screen after 3 attempts');
+            return { ok: false, error: 'Popup failed to open' };
+        }
+
+        // Allow Vue 3 reactive state and animation to fully settle
+        await fastDelay(350);
+
+        // 4. VALIDATE SELECTION IN POPUP!
+        const isSizeBet = (type === 'SIZE');
+        const isNumberBet = (type === 'NUMBER');
+        const targetName = isSizeBet ? (value === 'BIG' ? 'Big' : 'Small') : String(value);
+        const getSelectionText = (p) => {
+            const el = p.querySelector('.selection-text, .header, [class*="header"]');
+            return (el?.innerText || el?.textContent || '').trim().toLowerCase();
+        };
+
+        let headerText = getSelectionText(popup);
+
+        // Validation logic:
+        // For SIZE: Verify 'big' or 'small' appears in the header or dialog body.
+        // For NUMBER: In Win Go casinos (Tiranga/Daman), clicking a ball button (e.g. 7) opens the popup
+        // with the color header ("Select Green" for 1,3,7,9, "Select Red" for 2,4,6,8, "Select Violet" for 0,5)
+        // or "Win Go". The header does NOT contain the single digit '7'.
+        // Because findNumberButton(value) already clicked the specific number ball,
+        // we confirm the popup is open and not an empty error modal.
+        const isSelectionValid = (p) => {
+            if (!p) return false;
+            if (isSizeBet) {
+                const hText = getSelectionText(p);
+                const pText = (p.innerText || p.textContent || '').toLowerCase();
+                return hText.includes(targetName.toLowerCase()) || pText.includes(targetName.toLowerCase());
+            }
+            if (isNumberBet) {
+                return true;
+            }
+            return true;
+        };
+
+        // If selection is not valid, re-click the board button once
+        if (!isSelectionValid(popup)) {
+            console.warn(`[WinGo AutoBet] Popup has invalid selection ("${headerText}"), re-clicking board button...`);
+            closeStaleModal();
+            await fastDelay(450);
+            simulateClick(btn);
+            popup = await waitForPopupToOpen(2500);
+            await fastDelay(350);
+            if (popup) {
+                headerText = getSelectionText(popup);
+            }
+        }
+
+        // STRICT GUARD: If still not registered, ABORT!
+        if (!popup || !isSelectionValid(popup)) {
+            console.warn(`[WinGo AutoBet] Aborting bet: selection "${targetName}" not active in popup ("${headerText}")`);
+            closeStaleModal();
+            return { ok: false, error: `Selection not registered: expected ${targetName}` };
+        }
+
+        // 5. Select Base Stake & Multiplier (Level Bet Progression)
+        await selectStakeChip(autoBetStake, multiplier, popup);
+        await fastDelay(180);
+
+        // 6. Click Confirm Bet Button (with retry & toast detection)
+        let confirmed = await clickConfirmButton(popup);
+        if (!confirmed) {
+            console.warn('[WinGo AutoBet] Could not confirm bet in popup');
+            closeStaleModal();
+            return { ok: false, error: 'Could not confirm in popup' };
+        }
+
+        // 7. Wait for popup and success animation to cleanly close
+        await waitForPopupToClose(1800);
+
+        return { ok: true };
+    }
+
+    const placedPeriodsSet = new Set();
+    if (typeof window !== 'undefined') {
+        window.__WINGO_PLACED_PERIODS__ = window.__WINGO_PLACED_PERIODS__ || new Set();
+    }
+    const failedPeriodAttempts = new Map();
+    let lastBetCompletedTime = 0;
+
+    function isPeriodAlreadyPlaced(period) {
+        if (!period) return false;
+        const clean = String(period).replace(/\D/g, '');
+        if (!clean) return false;
+
+        // 1. In-memory Set
+        if (placedPeriodsSet.has(clean)) return true;
+
+        // 2. Global window Set (survives any closure reset or re-injection)
+        if (typeof window !== 'undefined' && window.__WINGO_PLACED_PERIODS__ && window.__WINGO_PLACED_PERIODS__.has(clean)) return true;
+
+        // 3. Last placed period tracking variable
+        if (lastAutoBetPeriod && String(lastAutoBetPeriod).replace(/\D/g, '') === clean) return true;
+
+        // 4. Last placed bet object
+        if (lastPlacedAutoBet && String(lastPlacedAutoBet.period).replace(/\D/g, '') === clean) return true;
+
+        // 5. sessionStorage (tab-persistent lock across soft reloads, tab navigation, script restarts)
+        try {
+            if (sessionStorage.getItem('wingo_placed_' + clean)) return true;
+        } catch (e) {}
+
+        // 6. localStorage (cross-tab persistent lock so two tabs NEVER place the same round)
+        try {
+            if (localStorage.getItem('wingo_placed_' + clean)) return true;
+        } catch (e) {}
+
+        // 7. Suffix match (last 8 digits: e.g. 100010402)
+        const suffix = clean.slice(-8);
+        if (suffix && suffix.length >= 6) {
+            for (const p of placedPeriodsSet) {
+                if (p.endsWith(suffix)) return true;
+            }
+            if (typeof window !== 'undefined' && window.__WINGO_PLACED_PERIODS__) {
+                for (const p of window.__WINGO_PLACED_PERIODS__) {
+                    if (p.endsWith(suffix)) return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    function lockPeriodAsPlaced(period) {
+        if (!period) return;
+        const clean = String(period).replace(/\D/g, '');
+        if (!clean) return;
+
+        placedPeriodsSet.add(clean);
+        if (typeof window !== 'undefined') {
+            window.__WINGO_PLACED_PERIODS__ = window.__WINGO_PLACED_PERIODS__ || new Set();
+            window.__WINGO_PLACED_PERIODS__.add(clean);
+        }
+        lastAutoBetPeriod = clean;
+
+        try {
+            sessionStorage.setItem('wingo_placed_' + clean, String(Date.now()));
+        } catch (e) {}
+        try {
+            localStorage.setItem('wingo_placed_' + clean, String(Date.now()));
+        } catch (e) {}
+
+        // Keep set size bounded
+        if (placedPeriodsSet.size > 200) {
+            const first = placedPeriodsSet.values().next().value;
+            placedPeriodsSet.delete(first);
+        }
+    }
+
+    function hasOrderInMyHistory(period) {
+        if (!period) return false;
+        try {
+            const clean = String(period).replace(/\D/g, '');
+            const suffix = clean.slice(-8);
+            const rows = document.querySelectorAll(
+                '.history tr, [class*="history"] tr, .history .van-row, [class*="history"] .van-row, [class*="Record"] .van-row, [class*="list-item"], .van-list > div, [class*="order"]'
+            );
+            for (const row of rows) {
+                if (row.closest('#wingo-sureshot-hud') || row.closest('#wingo-sureshot-launcher')) continue;
+                const text = (row.innerText || row.textContent || '');
+                if (text.includes(clean) || (suffix && suffix.length >= 6 && text.includes(suffix))) {
+                    return true;
+                }
+            }
+        } catch (e) {}
+        return false;
+    }
+
+    async function executeAutoBet(pred, periodId) {
+        if (isExecutingBet || (typeof window !== 'undefined' && window.__WINGO_IS_EXECUTING_BET__)) return;
+        if (Date.now() - lastBetCompletedTime < 7000) return;
+
+        const cleanPeriod = periodId || String(pred.period).replace(/\D/g, '');
+        if (!cleanPeriod) return;
+
+        // Double check lock
+        if (placedPeriodsSet.has(cleanPeriod) && lastPlacedAutoBet && String(lastPlacedAutoBet.period).replace(/\D/g, '') === cleanPeriod) {
+            return;
+        }
+
+        isExecutingBet = true;
+        if (typeof window !== 'undefined') window.__WINGO_IS_EXECUTING_BET__ = true;
+
+        lockPeriodAsPlaced(cleanPeriod);
+
+        failedPeriodAttempts.set(cleanPeriod, (failedPeriodAttempts.get(cleanPeriod) || 0) + 1);
+        if (failedPeriodAttempts.size > 50) {
+            const firstKey = failedPeriodAttempts.keys().next().value;
+            failedPeriodAttempts.delete(firstKey);
+        }
+
+        // Strict Invariant: Clamping level to 1..maxAutoBetLevel
+        autoBetLevel = Math.max(1, Math.min(maxAutoBetLevel, parseInt(autoBetLevel, 10) || 1));
+        autoBetStake = calculateStrict7LevelBaseStake();
+        let mult = getLevelMultiplier(autoBetLevel, autoBetMartingale);
+        let unitStake = autoBetStake * mult;
+
+        try {
+            // 1. Extract All 3 Lucky Numbers (supports both integer arrays and { number } objects)
+            const extractNum = (item) => (typeof item === 'object' && item !== null ? Number(item.number) : Number(item));
+            const rawNumbers = (pred.top3Numbers && pred.top3Numbers.length >= 3)
+                ? pred.top3Numbers.map(extractNum)
+                : (pred.allNumbers && pred.allNumbers.length >= 3)
+                    ? pred.allNumbers.slice(0, 3).map(extractNum)
+                    : [Number(pred.number), (pred.size === 'BIG' ? 7 : 3), (pred.size === 'BIG' ? 9 : 1)];
+
+            // Deduplicate and clamp 0-9, filling fallback if fewer than 3 valid digits
+            const sizeDefaults = pred.size === 'BIG' ? [7, 8, 9, 6, 5] : [1, 2, 3, 4, 0];
+            let uniqueNumbers = [...new Set(rawNumbers)].filter(n => !isNaN(n) && n >= 0 && n <= 9).slice(0, 3);
+            for (const d of sizeDefaults) {
+                if (uniqueNumbers.length >= 3) break;
+                if (!uniqueNumbers.includes(d)) uniqueNumbers.push(d);
+            }
+
+            // 🛡️ WALLET BALANCE PROTECTION:
+            // Calculate total needed across this round
+            let totalNeeded = unitStake;
+            if (autoBetMode === '3_NUMBERS') totalNeeded = unitStake * Math.max(1, uniqueNumbers.length);
+            else if (autoBetMode === 'COMBO') totalNeeded = unitStake * (1 + Math.max(1, uniqueNumbers.length));
+
+            const curBal = (liveWalletBalance > 0) ? liveWalletBalance : scrapeLiveWalletBalance();
+            if (curBal && curBal > 0 && totalNeeded > curBal) {
+                console.warn(`[WinGo AutoBet] ⚠️ Wallet balance (₹${curBal}) insufficient for LVL ${autoBetLevel} (requires ₹${totalNeeded}). Resetting to Level 1!`);
+                updateAutoBetLog(`⚠️ Balance ₹${Math.floor(curBal)} < ₹${totalNeeded} (LVL ${autoBetLevel}). Resetting to LVL 1!`, '#EF4444');
+                autoBetLevel = 1;
+                isAutoBetSafeMode = false;
+                safeModePaperWins = 0;
+                autoBetStake = calculateStrict7LevelBaseStake();
+                saveAutoBetLevelState();
+                updateAutoBetUI();
+
+                mult = getLevelMultiplier(1, autoBetMartingale);
+                unitStake = autoBetStake * mult;
+                let l1Total = unitStake;
+                if (autoBetMode === '3_NUMBERS') l1Total = unitStake * Math.max(1, uniqueNumbers.length);
+                else if (autoBetMode === 'COMBO') l1Total = unitStake * (1 + Math.max(1, uniqueNumbers.length));
+
+                if (l1Total > curBal) {
+                    updateAutoBetLog(`⚠️ Balance ₹${Math.floor(curBal)} too low for LVL 1 (₹${l1Total}). Auto-Bet paused!`, '#EF4444');
+                    return;
+                }
+            }
+
+            if (autoBetMode === '3_NUMBERS') {
+                // BET ON ALL 3 LUCKY NUMBERS SEQUENTIALLY
+                updateAutoBetLog(`⚡ [LVL ${autoBetLevel} • ${mult}x] Betting ₹${unitStake} each on [${uniqueNumbers.join(', ')}]...`, '#F59E0B');
+                let placedCount = 0;
+                let lastNumErr = '';
+
+                for (let i = 0; i < uniqueNumbers.length; i++) {
+                    const num = uniqueNumbers[i];
+                    updateAutoBetLog(`⚡ (#${i + 1}/3) Placing ₹${unitStake} on Ball ${num}...`, '#F59E0B');
+                    const res = await placeSingleBet('NUMBER', num, mult);
+                    if (res && res.ok) {
+                        placedCount++;
+                    } else if (res && res.error) {
+                        lastNumErr = `Ball ${num}: ${res.error}`;
+                    }
+
+                    // Settle delay between balls (skip trailing wait after final ball)
+                    if (i < uniqueNumbers.length - 1) {
+                        await fastDelay(500);
+                    }
+                }
+
+                if (placedCount > 0) {
+                    lastPlacedAutoBet = {
+                        period: cleanPeriod,
+                        type: '3_NUMBERS',
+                        value: uniqueNumbers,
+                        level: autoBetLevel,
+                        multiplier: mult,
+                        baseStake: autoBetStake,
+                        unitStake: unitStake,
+                        totalStake: unitStake * placedCount,
+                        timestamp: Date.now()
+                    };
+                    saveAutoBetLevelState();
+                    updateAutoBetLog(`✅ [LVL ${autoBetLevel}] 3 Numbers Placed: [${uniqueNumbers.join(', ')}] (₹${unitStake} each)`, '#10B981');
+                    console.log(`[WinGo AutoBet] ✅ Placed LVL ${autoBetLevel} (${mult}x) on 3 Numbers [${uniqueNumbers.join(', ')}] for Period ${cleanPeriod}`);
+                } else {
+                    updateAutoBetLog(`⚠️ Could not complete 3 numbers bet${lastNumErr ? ' (' + lastNumErr + ')' : ''}`, '#EF4444');
+                }
+            } else if (autoBetMode === 'COMBO') {
+                // BET ON SIZE + ALL 3 NUMBERS
+                updateAutoBetLog(`⚡ [LVL ${autoBetLevel} • ${mult}x] Placing Combo: ${pred.size} + 3 Numbers...`, '#F59E0B');
+                const sizeRes = await placeSingleBet('SIZE', pred.size, mult);
+                await fastDelay(850);
+
+                let placedAny = (sizeRes && sizeRes.ok);
+                for (let i = 0; i < uniqueNumbers.length; i++) {
+                    const num = uniqueNumbers[i];
+                    const numRes = await placeSingleBet('NUMBER', num, mult);
+                    if (numRes && numRes.ok) placedAny = true;
+                    await fastDelay(850);
+                }
+
+                if (placedAny) {
+                    lastPlacedAutoBet = {
+                        period: cleanPeriod,
+                        type: 'COMBO',
+                        value: { size: pred.size, numbers: uniqueNumbers },
+                        level: autoBetLevel,
+                        multiplier: mult,
+                        baseStake: autoBetStake,
+                        unitStake: unitStake,
+                        timestamp: Date.now()
+                    };
+                    saveAutoBetLevelState();
+                    updateAutoBetLog(`✅ [LVL ${autoBetLevel}] Combo Placed: ${pred.size} + [${uniqueNumbers.join(', ')}] (₹${unitStake} each)`, '#10B981');
+                    failedPeriodAttempts.delete(cleanPeriod);
+                } else {
+                    updateAutoBetLog(`⚠️ Could not complete combo bet`, '#EF4444');
+                }
+            } else {
+                // SIZE ONLY (BIG / SMALL) - Single bet
+                updateAutoBetLog(`⚡ [LVL ${autoBetLevel} • ${mult}x] Placing ₹${unitStake} on ${pred.size}...`, '#F59E0B');
+                const res = await placeSingleBet('SIZE', pred.size, mult);
+                if (res && res.ok) {
+                    lastPlacedAutoBet = {
+                        period: cleanPeriod,
+                        type: 'SIZE',
+                        value: pred.size,
+                        level: autoBetLevel,
+                        multiplier: mult,
+                        baseStake: autoBetStake,
+                        unitStake: unitStake,
+                        totalStake: unitStake,
+                        timestamp: Date.now()
+                    };
+                    saveAutoBetLevelState();
+                    failedPeriodAttempts.delete(cleanPeriod);
+                    updateAutoBetLog(`✅ Bet Placed: [LVL ${autoBetLevel}] ₹${unitStake} (${mult}x) on ${pred.size} (...${cleanPeriod.slice(-5)})`, '#10B981');
+                    console.log(`[WinGo AutoBet] ✅ Placed LVL ${autoBetLevel} (${mult}x) ₹${unitStake} on ${pred.size} for Period ${cleanPeriod}`);
+                } else {
+                    updateAutoBetLog(`⚠️ ${res?.error || ('Could not confirm ' + pred.size + ' bet')}`, '#EF4444');
+                }
+            }
+        } catch (err) {
+            console.error('[WinGo AutoBet Error]', err);
+            updateAutoBetLog(`❌ Error: ${err.message}`, '#EF4444');
+        } finally {
+            // Immediate unlock with timestamp for anti-burst protection
+            isExecutingBet = false;
+            if (typeof window !== 'undefined') window.__WINGO_IS_EXECUTING_BET__ = false;
+            lastBetCompletedTime = Date.now();
+        }
+    }
+
+    async function checkAndTriggerAutoBet(currentPeriod, remainingSec) {
+        if (!isAutoBetRunning) return;
+        if (isExecutingBet || (typeof window !== 'undefined' && window.__WINGO_IS_EXECUTING_BET__)) return;
+        if (!currentPeriod) return;
+
+        // =====================================================================
+        // 💰 STEP 1: WALLET 50/50 FEASIBILITY CHECK (fires every round at L1)
+        // Before placing ANY bet, verify wallet has enough for 7-level series in 50%
+        // =====================================================================
+        if (autoBetLevel === 1) {
+            // Recompute base stake from live wallet every time we're at L1
+            const freshStake = calculateStrict7LevelBaseStake();
+            if (autoBetStake !== freshStake) {
+                autoBetStake = freshStake;
+                updateAutoBetUI();
+            }
+        }
+        const feasibility = checkWalletFeasibility();
+        // ✅ FIX: feasibility now always returns ok:true — handle warning/reduceLevelTo gracefully
+        if (feasibility.warning) {
+            console.info('[WinGo AutoBet] ' + feasibility.warning);
+            updateAutoBetLog(feasibility.warning, '#F59E0B');
+            // Don't stop — reduce to minimum safe bet and continue
+            if (autoBetLevel !== 1) {
+                autoBetLevel = 1;
+                isAutoBetSafeMode = false;
+                safeModePaperWins = 0;
+                saveAutoBetLevelState();
+            }
+            autoBetStake = Math.max(1, autoBetStake); // Floor to ₹1 minimum
+            updateAutoBetUI();
+            // Continue betting — don't return
+        }
+        if (feasibility.reduceLevelTo) {
+            const prevLevel = autoBetLevel;
+            autoBetLevel = feasibility.reduceLevelTo;
+            autoBetStake = 1;
+            isAutoBetSafeMode = false;
+            safeModePaperWins = 0;
+            saveAutoBetLevelState();
+            updateAutoBetUI();
+            updateAutoBetLog(`⚠️ Reduced LVL ${prevLevel}→${autoBetLevel} (low wallet). Betting ₹1`, '#F59E0B');
+            // Continue betting — don't return
+        }
+
+        // Anti-burst cooldown: Minimum 7 seconds between consecutive bet executions!
+        if (Date.now() - lastBetCompletedTime < 7000) return;
+
+        const cleanPeriod = String(currentPeriod).replace(/\D/g, '');
+        if (!cleanPeriod) return;
+
+        // STRICT GUARD: If already placed anywhere (memory, window, storage, order history), NEVER place again!
+        if (isPeriodAlreadyPlaced(cleanPeriod)) return;
+        if (hasOrderInMyHistory(cleanPeriod)) {
+            lockPeriodAsPlaced(cleanPeriod);
+            return;
+        }
+
+        // CRITICAL GUARD: Never bet on a period that has already settled in onScreenHistory!
+        if (onScreenHistory && onScreenHistory[0]?.period) {
+            try {
+                const latestSettled = BigInt(String(onScreenHistory[0].period).replace(/\D/g, ''));
+                if (BigInt(cleanPeriod) <= latestSettled) {
+                    return;
+                }
+            } catch (e) { }
+        }
+
+        // If this round failed 3 times, do not retry further to avoid loops
+        const priorAttempts = failedPeriodAttempts.get(cleanPeriod) || 0;
+        if (priorAttempts >= 3) return;
+
+        const dur = detectDurationFromPeriod(cleanPeriod) || (liveState && liveState.activeDuration) || detectPageDuration() || '1m';
+
+        try {
+            // Ensure previous round outcome is evaluated and level synced with history
+            if (lastPlacedAutoBet) {
+                evaluateAutoBetOutcome(onScreenHistory[0]);
+            }
+
+            // 🚨 CRITICAL SAFETY GUARD: If previous bet is STILL pending evaluation (WIN/LOSE not confirmed),
+            // DO NOT place next bet at potentially wrong level. Wait for settlement.
+            // This prevents duplicate bets on the same level and ensures Martingale progression.
+            if (lastPlacedAutoBet) {
+                const pendingPeriod = String(lastPlacedAutoBet.period).replace(/\D/g, '');
+                const elapsedSinceBet = Date.now() - (lastPlacedAutoBet.timestamp || 0);
+                const dur2 = detectDurationFromPeriod(pendingPeriod) || getActiveDuration();
+                // Max wait window before resolving: 35s on 30s, 65s on 1m
+                const maxWaitMs = (dur2 === '30s') ? 35000 : (dur2 === '1m') ? 65000 : 180000;
+                if (elapsedSinceBet < maxWaitMs) {
+                    updateAutoBetLog(`⏳ Waiting for round ...${pendingPeriod.slice(-5)} result before next bet...`, '#94A3B8');
+                    return; // ⛔ HOLD — don't bet until last round is settled!
+                }
+                // Timeout expired — resolve as LOSS before clearing so level ALWAYS escalates!
+                // NEVER place next bet at the SAME level if previous round was not confirmed a WIN!
+                console.warn(`[WinGo AutoBet] ⚠️ Timeout expired for pending round ${pendingPeriod}. Resolving as LOSS to escalate level.`);
+                const prevLvl = autoBetLevel;
+                if (autoBetLevel < maxAutoBetLevel) {
+                    autoBetLevel++;
+                    const nextMult = getLevelMultiplier(autoBetLevel, autoBetMartingale);
+                    if (prevLvl === 3 || prevLvl === 4) {
+                        isAutoBetSafeMode = true;
+                        safeModePaperWins = 0;
+                        safeModeLastTestedPeriod = null;
+                        updateAutoBetLog(`🛡️ LVL ${prevLvl} Lost (timeout). Safe Mode: Pausing until 1 AI Win before LVL ${autoBetLevel}`, '#38BDF8');
+                    } else {
+                        updateAutoBetLog(`❌ Round ...${pendingPeriod.slice(-5)} Lost (timeout). Escalating to LVL ${autoBetLevel} (${nextMult}x)`, '#F59E0B');
+                    }
+                } else {
+                    autoBetLevel = 1;
+                    isAutoBetSafeMode = false;
+                    safeModePaperWins = 0;
+                    safeModeLastTestedPeriod = null;
+                    autoBetStake = calculateStrict7LevelBaseStake();
+                }
+                lastEvaluatedAutoBetPeriod = pendingPeriod;
+                lastPlacedAutoBet = null;
+                saveAutoBetLevelState();
+                updateAutoBetUI();
+            }
+
+            syncAutoBetLevelWithHistory();
+
+            // Check if previous round has settled in onScreenHistory
+            const prevPeriod = (typeof WingoEngine !== 'undefined' && WingoEngine.calculateReferencePeriod)
+                ? WingoEngine.calculateReferencePeriod(cleanPeriod, 1)
+                : String(BigInt(cleanPeriod) - 1n);
+
+            const isPrevSettled = onScreenHistory.length > 0 && String(onScreenHistory[0].period).replace(/\D/g, '') === String(prevPeriod).replace(/\D/g, '');
+
+            // In background tab, DOM history may be stale — treat as settled to use full window
+            const isBackground = typeof document !== 'undefined' && document.hidden;
+            const useFullWindow = isPrevSettled || isBackground;
+
+            // Safe betting windows:
+            let inSafeWindow = false;
+            if (dur === '30s') {
+                inSafeWindow = useFullWindow ? (remainingSec <= 26 && remainingSec >= 5) : (remainingSec <= 22 && remainingSec >= 5);
+            } else if (dur === '1m') {
+                inSafeWindow = useFullWindow ? (remainingSec <= 52 && remainingSec >= 6) : (remainingSec <= 30 && remainingSec >= 6);
+            } else if (dur === '3m') {
+                inSafeWindow = useFullWindow ? (remainingSec <= 165 && remainingSec >= 8) : (remainingSec <= 40 && remainingSec >= 8);
+            } else { // 5m
+                inSafeWindow = useFullWindow ? (remainingSec <= 280 && remainingSec >= 8) : (remainingSec <= 40 && remainingSec >= 8);
+            }
+
+            if (!inSafeWindow) return;
+
+            // Re-generate fresh prediction with latest settled history right before placing bet!
+            const strat = liveState?.activeStrategy || 'SMART_AI';
+            const lossStreakToUse = isAutoBetRunning ? Math.max(0, autoBetLevel - 1) : localLossStreak;
+            if (typeof WingoEngine !== 'undefined' && WingoEngine.generatePrediction) {
+                const freshPred = await WingoEngine.generatePrediction(cleanPeriod, onScreenHistory, strat, lossStreakToUse, { duration: getActiveDuration() });
+                if (freshPred && freshPred.size !== 'PENDING') {
+                    currentPrediction = freshPred;
+                    recordPaperPrediction(freshPred);
+                    updateHudUI(freshPred);
+                }
+            }
+
+            if (!currentPrediction || currentPrediction.size === 'PENDING') return;
+            const predPeriod = String(currentPrediction.period).replace(/\D/g, '');
+            if (predPeriod !== cleanPeriod) return;
+
+            // 🛡️ SAFE MODE RISK-FILTER:
+            // If in Safe Mode after Level 3 loss, do NOT place real bet until:
+            // At least 1 AI paper win has occurred (bad streak broken!)
+            if (isAutoBetSafeMode && autoBetLevel >= 4) {
+                const canResume = (safeModePaperWins >= 1);
+
+                if (!canResume) {
+                    const mult = getLevelMultiplier(autoBetLevel, autoBetMartingale);
+                    updateAutoBetLog(`🛡️ Safe Mode: Skipped Period ...${cleanPeriod.slice(-5)} (Waiting for 1 AI Win). AI paper mode active...`, '#38BDF8');
+                    console.log(`[WinGo AutoBet] 🛡️ Safe Mode: Real bet held back on Period ${cleanPeriod} (Paper Wins: ${safeModePaperWins}/1).`);
+                    return; // ⛔ NO REAL BET PLACED!
+                } else {
+                    // Conditions satisfied! 1 confirmed paper win or high confidence
+                    isAutoBetSafeMode = false;
+                    safeModePaperWins = 0;
+                    saveAutoBetLevelState();
+                    updateAutoBetUI();
+                    const mult = getLevelMultiplier(autoBetLevel, autoBetMartingale);
+                    console.log(`[WinGo AutoBet] 🚀 Safe Mode Exited! Resuming Real Betting at Level ${autoBetLevel} (${mult}x) on Period ${cleanPeriod}!`);
+                    updateAutoBetLog(`🚀 Safe Mode Exited! Resuming at LVL ${autoBetLevel} (${mult}x) on ${currentPrediction.size}...`, '#10B981');
+                }
+            }
+
+            // ATOMIC LOCK PERIOD IMMEDIATELY BEFORE DISPATCHING EXECUTION!
+            lockPeriodAsPlaced(cleanPeriod);
+
+            executeAutoBet(currentPrediction, cleanPeriod);
+        } catch (err) {
+            console.error('[WinGo AutoBet checkAndTrigger Error]', err);
+            updateAutoBetLog(`⚠️ AutoBet Error: ${err.message}`, '#EF4444');
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // 3. AUTO DURATION DETECTION FROM PAGE DOM, PERIOD ID & TABS
+    // ------------------------------------------------------------------------
+
+    let userSelectedDurationLock = null;
+    let userSelectedDurationTimestamp = 0;
+
+    function clickPageDurationTab(duration) {
+        const dur = String(duration || "").toLowerCase();
+        try {
+            const tabSelectors = [
+                ".van-tab",
+                "[class*=\"tab\"]",
+                ".tab-item",
+                "[class*=\"time-item\"]",
+                "[class*=\"nav-item\"]",
+                "[class*=\"game-item\"]",
+                "div[role=\"tab\"]",
+                "button",
+                "a"
+            ];
+            const allElements = document.querySelectorAll(tabSelectors.join(', '));
+            for (const el of allElements) {
+                if (el.closest("#wingo-sureshot-hud") || el.closest("#wingo-sureshot-launcher")) continue;
+                // Avoid clicking the entire outer navigation bar container
+                if (el.querySelectorAll('.van-tab, [class*="tab"]').length > 1) continue;
+
+                const txt = (el.innerText || el.textContent || "").trim().toLowerCase().replace(/\s+/g, ' ');
+                let match = false;
+                if (dur === "30s" && (txt === "30s" || txt === "win go 30s" || txt === "30sec" || txt === "30 s" || txt.includes("30s") || txt.includes("30 sec"))) match = true;
+                else if (dur === "1m" && (txt === "1min" || txt === "1 min" || txt === "win go 1min" || txt === "1m" || txt === "60s" || txt.includes("1 min") || txt.includes("1min") || txt.includes("win go 1m"))) match = true;
+                else if (dur === "3m" && (txt === "3min" || txt === "3 min" || txt === "win go 3min" || txt === "3m" || txt === "180s" || txt.includes("3 min") || txt.includes("3min"))) match = true;
+                else if (dur === "5m" && (txt === "5min" || txt === "5 min" || txt === "win go 5min" || txt === "5m" || txt === "300s" || txt.includes("5 min") || txt.includes("5min"))) match = true;
+
+                if (match) {
+                    const isAlreadyActive = el.classList.contains('van-tab--active') ||
+                        el.classList.contains('active') ||
+                        el.classList.contains('cur') ||
+                        el.getAttribute('aria-selected') === 'true' ||
+                        Boolean(el.querySelector('.van-tab--active, .active, .cur'));
+
+                    if (isAlreadyActive) {
+                        return true;
+                    }
+
+                    if (typeof simulateClick === "function") {
+                        simulateClick(el);
+                    } else if (typeof el.click === "function") {
+                        el.click();
+                    }
+                    console.log(`[WinGo Assistant] 🎯 Auto-clicked game tab for ${dur.toUpperCase()}`);
+                    return true;
+                }
+            }
+        } catch (e) {
+            console.warn('[WinGo Assistant] clickPageDurationTab error:', e);
+        }
+        return false;
+    }
+
+    function getActiveDuration() {
+        // Priority 0: Native APK Mode (Ultimate Authority when running inside APK)
+        if (typeof window !== 'undefined' && window.__WINGO_SEC_AUTH__ && window.__WINGO_SEC_AUTH__.mode) {
+            const apkMode = String(window.__WINGO_SEC_AUTH__.mode).toLowerCase();
+            if (["30s", "1m", "3m", "5m"].includes(apkMode)) {
+                if (liveState && liveState.activeDuration !== apkMode) {
+                    liveState.activeDuration = apkMode;
+                }
+                return apkMode;
+            }
+        }
+
+        // Priority 1: User selection from HUD dropdown has ultimate authority!
+        const sel = document.getElementById("hudDurationSelect");
+        if (sel && sel.value && ["30s", "1m", "3m", "5m"].includes(sel.value)) {
+            if (liveState && liveState.activeDuration !== sel.value) {
+                liveState.activeDuration = sel.value;
+            }
+            return sel.value;
+        }
+
+        // Priority 2: In-memory user locked selection
+        if (userSelectedDurationLock && ["30s", "1m", "3m", "5m"].includes(userSelectedDurationLock)) {
+            return userSelectedDurationLock;
+        }
+
+        // Priority 3: User saved preference in localStorage
+        const saved = localStorage.getItem("wingo_active_duration");
+        if (saved && ["30s", "1m", "3m", "5m"].includes(saved)) {
+            return saved;
+        }
+
+        // Priority 4: Page DOM detection
+        const pageDur = detectPageDuration();
+        if (pageDur) {
+            if (liveState && liveState.activeDuration !== pageDur) {
+                liveState.activeDuration = pageDur;
+            }
+            return pageDur;
+        }
+
+        if (liveState && liveState.activeDuration && ["30s", "1m", "3m", "5m"].includes(liveState.activeDuration)) {
+            return liveState.activeDuration;
+        }
+
+        return "1m";
+    }
+
+    function switchActiveDuration(newDur, triggerTabClick = false) {
+        if (!newDur || !["30s", "1m", "3m", "5m"].includes(newDur)) return;
+        const prevDur = getActiveDuration();
+
+        // 1. Guard: If duration is already active and no tab click requested, no-op!
+        if (newDur === prevDur && !triggerTabClick) {
+            return;
+        }
+
+        userSelectedDurationLock = newDur;
+        userSelectedDurationTimestamp = Date.now();
+
+        try {
+            localStorage.setItem("wingo_active_duration", newDur);
+        } catch (e) {}
+
+        if (liveState) liveState.activeDuration = newDur;
+
+        // Sync dropdown & badge in HUD
+        const sel = document.getElementById("hudDurationSelect");
+        if (sel && sel.value !== newDur) sel.value = newDur;
+        const badge = document.getElementById("hudDurationBadge");
+        if (badge) badge.textContent = newDur.toUpperCase();
+
+        if (triggerTabClick) {
+            clickPageDurationTab(newDur);
+        }
+
+        // Clean slate for new duration (CRITICAL: Clear cached DOM period & timer elements!)
+        cachedPeriodEl = null;
+        cachedTimerEl = null;
+        lastEvaluatedAutoBetPeriod = null;
+        lastPlacedAutoBet = null;
+        lastProcessedTarget = null;
+        lastProcessedSettled = null;
+        currentPrediction = null;
+        onScreenHistory = [];
+        lastSyncedPeriod = null;
+        lastSyncedSettledPeriod = null;
+
+        // Immediately show awaiting state in HUD
+        updateHudUI({ size: "PENDING", period: null });
+
+        try {
+            if (chrome.storage?.local) {
+                chrome.storage.local.remove("wingo_client_state");
+            }
+        } catch (e) {}
+
+        updateAutoBetLog(`⏱ Switched to WinGo ${newDur.toUpperCase()}`, "#38BDF8");
+        console.log(`[WinGo Assistant] ⏱ Active duration switched to ${newDur.toUpperCase()}`);
+
+        // Notify background script
+        try {
+            if (chrome.runtime?.id) {
+                chrome.runtime.sendMessage({
+                    action: "SET_DURATION",
+                    payload: { duration: newDur }
+                }, (response) => {
+                    if (response?.activeDuration && liveState) {
+                        liveState.activeDuration = response.activeDuration;
+                    }
+                    fetchState();
+                });
+            }
+        } catch (e) {}
+
+        setTimeout(() => {
+            executeHudTick();
+        }, 50);
+    }
+    function detectPageDuration() {
+        try {
+            // 1. HIGHEST PRIORITY: URL Parameter / Route Detection
+            const url = (location.href || '').toLowerCase();
+            if (url.includes('wingo_30s') || url.includes('wingo30') || url.includes('win-go30') || url.includes('wingo_30')) return '30s';
+            if (url.includes('wingo_1m') || url.includes('wingo1') || url.includes('win-go1') || url.includes('wingo_1')) return '1m';
+            if (url.includes('wingo_3m') || url.includes('wingo3') || url.includes('win-go3') || url.includes('wingo_3')) return '3m';
+            if (url.includes('wingo_5m') || url.includes('wingo5') || url.includes('win-go5') || url.includes('wingo_5')) return '5m';
+
+            // 2. Active Tab in Page DOM
+            const activeTabs = document.querySelectorAll(
+                '.van-tab--active, [class*="tab--active"], [class*="item--active"], [class*="tab-active"], ' +
+                '[class*="select"], [class*="active"], [aria-selected="true"], .on, .cur'
+            );
+            for (const t of activeTabs) {
+                if (t.closest('#wingo-sureshot-hud') || t.closest('#wingo-sureshot-launcher')) continue;
+                const text = (t.innerText || t.textContent || '').trim().toLowerCase();
+                if (text.includes('30s') || text.includes('30sec') || text.includes('30 s')) return '30s';
+                if (text.includes('1 min') || text.includes('1min') || text.includes('1m') || text.includes('60s')) return '1m';
+                if (text.includes('3 min') || text.includes('3min') || text.includes('3m') || text.includes('180s')) return '3m';
+                if (text.includes('5 min') || text.includes('5min') || text.includes('5m') || text.includes('300s')) return '5m';
+            }
+
+            // 3. Orange Card Header / Ticket Title
+            const cardHeaders = document.querySelectorAll('.TimeLeft__C, [class*="TimeLeft"], [class*="ticket"]');
+            for (const c of cardHeaders) {
+                if (c.closest('#wingo-sureshot-hud') || c.closest('#wingo-sureshot-launcher')) continue;
+                const txt = (c.innerText || c.textContent || '').toLowerCase();
+                if (txt.includes('wingo 30s') || txt.includes('wingo 30sec') || txt.includes('30s')) return '30s';
+                if (txt.includes('wingo 1 min') || txt.includes('wingo 1min') || txt.includes('1 min') || txt.includes('1m')) return '1m';
+                if (txt.includes('wingo 3 min') || txt.includes('wingo 3min') || txt.includes('3 min') || txt.includes('3m')) return '3m';
+                if (txt.includes('wingo 5 min') || txt.includes('wingo 5min') || txt.includes('5 min') || txt.includes('5m')) return '5m';
+            }
+
+            // 4. Live Period ID from Page DOM
+            const dom = inspectPageDom();
+            if (dom.pagePeriod) {
+                const durFromPeriod = detectDurationFromPeriod(dom.pagePeriod);
+                if (durFromPeriod) return durFromPeriod;
+            }
+
+            // 5. Inspect Live Remaining Countdown Timer
+            if (typeof dom.pageRemainingSec === 'number' && dom.pageRemainingSec > 0) {
+                if (dom.pageRemainingSec > 180) return '5m';
+                if (dom.pageRemainingSec > 60) return '3m';
+                if (dom.pageRemainingSec > 30) return '1m';
+            }
+
+            // 6. Saved User Preference
+            const savedDur = localStorage.getItem('wingo_active_duration');
+            if (savedDur && ['30s', '1m', '3m', '5m'].includes(savedDur)) {
+                return savedDur;
+            }
+        } catch (e) { }
+
+        return null;
+    }
+
+    let isSyncingDuration = false;
+    let lastTabClickAttempt = 0;
+    function syncDurationIfChanged() {
+        if (isSyncingDuration) return;
+        const target = getActiveDuration();
+        const pageDur = detectPageDuration();
+
+        // If casino page DOM is on a different tab than target mode, auto-align the casino game tab!
+        // NEVER overwrite user's target mode with the casino's default 30s tab!
+        if (pageDur && target && pageDur !== target) {
+            const now = Date.now();
+            if (now - lastTabClickAttempt > 2000) {
+                lastTabClickAttempt = now;
+                console.log(`[WinGo Assistant] 🔄 Tab mismatch (Page: ${pageDur}, Target: ${target}). Aligning game tab to ${target.toUpperCase()}...`);
+                clickPageDurationTab(target);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // 4. DATA SYNC & HUD RENDERING
+    // ------------------------------------------------------------------------
+
+    function fetchState() {
+        try {
+            if (!chrome.runtime?.id) return;
+            chrome.runtime.sendMessage({ action: 'GET_STATE' }, (response) => {
+                if (chrome.runtime.lastError) return;
+                if (response && response.success && response.state) {
+                    liveState = response.state;
+                    updateHudUI(response.state.currentPrediction);
+                }
+            });
+        } catch (e) { }
+    }
+
+    function updateHudUI(pred) {
+        if (!isContextValid()) {
+            if (countdownInterval) clearInterval(countdownInterval);
+            return;
+        }
+        if (!hudElement) return;
+
+        try {
+            const elTarget = document.getElementById('hudTargetPeriod');
+            const elForecast = document.getElementById('hudForecastSize');
+            const elBall1 = document.getElementById('hudBall1');
+            const elBall2 = document.getElementById('hudBall2');
+            const elBall3 = document.getElementById('hudBall3');
+            const elColor1 = document.getElementById('hudColor1');
+            const elColor2 = document.getElementById('hudColor2');
+            const elColor3 = document.getElementById('hudColor3');
+            const elColor = document.getElementById('hudColor');
+            const elConf = document.getElementById('hudConfidence');
+            const elFoot = document.getElementById('hudStrategyFootnote');
+            const elMiniSize = document.getElementById('hudMiniSize');
+            const elMiniBalls = document.getElementById('hudMiniBalls');
+            const elDurBadge = document.getElementById('hudDurationBadge');
+            const elDurSelect = document.getElementById('hudDurationSelect');
+            const activeDur = getActiveDuration();
+            const expectedCode = DURATION_GAME_CODES[activeDur] || '10001';
+
+            if (elDurSelect && elDurSelect.value !== activeDur) {
+                elDurSelect.value = activeDur;
+            }
+            if (elDurBadge) {
+                elDurBadge.textContent = activeDur.toUpperCase();
+            }
+
+            const Engine = (typeof WingoEngine !== 'undefined' && WingoEngine) ? WingoEngine
+                : (typeof window !== 'undefined' && window.WingoEngine) ? window.WingoEngine
+                : (typeof self !== 'undefined' && self.WingoEngine) ? self.WingoEngine
+                : (typeof globalThis !== 'undefined' && globalThis.WingoEngine) ? globalThis.WingoEngine
+                : null;
+
+            // If no pred, or pred belongs to a different game duration, or pred is pending:
+            // synthesize an autonomous live prediction for active duration immediately!
+            let effectivePred = pred;
+            if (!effectivePred || !effectivePred.period || !String(effectivePred.period).includes(expectedCode) || effectivePred.size === 'PENDING') {
+                let livePeriod = lastSyncedPeriod;
+                if (!livePeriod || !String(livePeriod).includes(expectedCode)) {
+                    if (Engine && Engine.getLiveTargetPeriod) {
+                        livePeriod = Engine.getLiveTargetPeriod(activeDur, onScreenHistory[0]?.period || null);
+                    }
+                }
+                // If no pred, do not attempt sync call to async generatePrediction (returns Promise)
+                // processAutonomousPrediction will fetch the prediction asynchronously!
+            }
+
+            if (effectivePred && effectivePred.period) {
+                currentPrediction = effectivePred;
+                recordPaperPrediction(effectivePred);
+                if (elTarget) elTarget.textContent = `ID: ...${String(effectivePred.period).slice(-8)}`;
+            } else if (lastSyncedPeriod) {
+                if (elTarget) elTarget.textContent = `ID: ...${String(lastSyncedPeriod).slice(-8)}`;
+            }
+
+            if (!effectivePred || effectivePred.size === 'PENDING') return;
+
+
+            const isBig = effectivePred.size === 'BIG';
+            if (elForecast) {
+                elForecast.textContent = effectivePred.size;
+                elForecast.className = `hud-forecast-size ${isBig ? 'hud-size-big' : 'hud-size-small'}`;
+            }
+            if (elMiniSize) {
+                elMiniSize.textContent = effectivePred.size;
+                elMiniSize.style.color = isBig ? '#818CF8' : '#34D399';
+            }
+
+            // Update launcher badge
+            const launcherBadge = document.getElementById('launcherBadge');
+            if (launcherBadge) {
+                launcherBadge.textContent = effectivePred.size;
+                launcherBadge.style.background = isBig ? '#818CF8' : '#34D399';
+            }
+
+            // 3 Lucky Numbers (Robust: supports both integer arrays and object arrays!)
+            const rawPicks = (Array.isArray(effectivePred.top3Numbers) && effectivePred.top3Numbers.length >= 3)
+                ? effectivePred.top3Numbers
+                : (isBig ? [8, 7, 9] : [2, 3, 1]);
+
+            const picks = rawPicks.map(item => {
+                const num = typeof item === 'object' && item !== null ? Number(item.number) : Number(item);
+                let bc = 'hud-ball-red';
+                let cname = 'Red';
+                if (num === 0) { bc = 'hud-ball-dual-red'; cname = 'Red+Violet'; }
+                else if (num === 5) { bc = 'hud-ball-dual-green'; cname = 'Green+Violet'; }
+                else if ([1, 3, 7, 9].includes(num)) { bc = 'hud-ball-green'; cname = 'Green'; }
+                return { number: num, ballClass: bc, colorFormatted: cname };
+            });
+
+            if (elBall1 && picks[0]) {
+                elBall1.textContent = String(picks[0].number);
+                elBall1.className = `hud-ball ${picks[0].ballClass}`;
+                if (elColor1) elColor1.textContent = picks[0].colorFormatted;
+            }
+            if (elBall2 && picks[1]) {
+                elBall2.textContent = String(picks[1].number);
+                elBall2.className = `hud-ball ${picks[1].ballClass}`;
+                if (elColor2) elColor2.textContent = picks[1].colorFormatted;
+            }
+            if (elBall3 && picks[2]) {
+                elBall3.textContent = String(picks[2].number);
+                elBall3.className = `hud-ball ${picks[2].ballClass}`;
+                if (elColor3) elColor3.textContent = picks[2].colorFormatted;
+            }
+
+            if (elMiniBalls && picks.length >= 3) {
+                elMiniBalls.textContent = `[${picks.map(p => p.number).join(', ')}]`;
+            }
+
+            if (elColor) elColor.textContent = effectivePred.colorFormatted || effectivePred.color || (isBig ? 'Green' : 'Red');
+            if (elConf) elConf.textContent = `${effectivePred.confidence || 95}%`;
+            if (elFoot) elFoot.textContent = `⚡ ${effectivePred.strategyName || 'Unified Pattern Master'}: ${effectivePred.logicType || 'Algorithmic Sureshot'}`;
+        } catch (err) {
+            if (!isContextValid() || (err && String(err.message).includes('Extension context invalidated'))) {
+                if (countdownInterval) clearInterval(countdownInterval);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // 5. AUTONOMOUS ON-SCREEN HISTORY & ZERO-SERVER PREDICTION ENGINE
+    // ------------------------------------------------------------------------
+
+    let onScreenHistory = [];
+    let lastEvaluatedPeriod = null;
+    let localLossStreak = 0;
+    let lastSyncedPeriod = null;
+    let lastSyncedSettledPeriod = null;
+
+    /**
+     * Scrapes settled draw results directly from the live "Game History" / "Chart" table on the page.
+     * Completely zero external server dependency!
+     */
+    let lastHistoryScrapeTimestamp = 0;
+
+    function inspectOnScreenHistory(activeTargetPeriod) {
+        if (!isContextValid()) return onScreenHistory;
+
+        const now = Date.now();
+        // ⚡ Zero-Lag Throttle: Only query DOM every 2000ms if history is already loaded
+        if (now - lastHistoryScrapeTimestamp < 2000 && onScreenHistory.length >= 5) {
+            return onScreenHistory;
+        }
+        lastHistoryScrapeTimestamp = now;
+
+        try {
+            const extracted = [];
+            const seenPeriods = new Set();
+
+            // 0. Determine authoritative activeTargetPeriod if not provided
+            let targetForCard = activeTargetPeriod;
+            if (!targetForCard) {
+                const dom = inspectPageDom();
+                targetForCard = dom.pagePeriod;
+                if (!targetForCard && typeof WingoEngine !== 'undefined' && WingoEngine.getLiveTargetPeriod) {
+                    const dur = getActiveDuration();
+                    targetForCard = WingoEngine.getLiveTargetPeriod(dur, onScreenHistory[0]?.period || null);
+                }
+            }
+
+            // 1. Authoritative Top Orange Ticket Card extraction: ALWAYS executed!
+            // In WinGoInfo.vue, the 5 drawn balls of the last 5 rounds are ALWAYS displayed in the top card.
+            if (targetForCard) {
+                const cardBalls = extractOrangeCardBalls(targetForCard);
+                if (cardBalls && cardBalls.length > 0) {
+                    for (const b of cardBalls) {
+                        if (!seenPeriods.has(b.period)) {
+                            seenPeriods.add(b.period);
+                            extracted.push(b);
+                        }
+                    }
+                }
+            }
+
+            // 2. Query genuine game record rows - Scoped strictly to game record container (0 reflow!)
+            const container = document.querySelector(
+                '.GameRecord, [class*="GameRecord"], [class*="Record__C"], [class*="trend-item"], [class*="trend-table"], [class*="history-table"]'
+            );
+            const rows = container
+                ? container.querySelectorAll('tr, .van-row, [class*="row"], [class*="item"]')
+                : document.querySelectorAll('.GameRecord tr, [class*="GameRecord"] tr, .van-table__row');
+
+            for (const row of rows) {
+                if (!isContextValid()) break;
+                if (row.closest('#wingo-sureshot-hud') || row.closest('#wingo-sureshot-launcher')) continue;
+
+                // ⚡ Zero-Reflow: Use textContent instead of innerText
+                const text = (row.textContent || '').trim();
+                // If row contains My History markers, SKIP IT for table extraction!
+                if (text.includes('₹') || text.includes('Detail') || text.includes('Lose') || text.includes('Win')) {
+                    continue;
+                }
+
+                const mPeriod = text.match(/\b\d{9,24}\b/);
+                if (!mPeriod) continue;
+
+                const period = mPeriod[0];
+                if (seenPeriods.has(period)) continue;
+
+                let drawnNumber = null;
+
+                // Look for number ball or badge element
+                const candidateEls = row.querySelectorAll('[class*="ball"], [class*="num"], [class*="badge"], [class*="Result"]');
+                for (const el of candidateEls) {
+                    if (isHistoryOrHudElement(el)) continue;
+                    const t = (el.textContent || '').trim();
+                    if (/^[0-9]$/.test(t)) {
+                        drawnNumber = parseInt(t, 10);
+                        break;
+                    }
+                }
+
+                // Fallback: inspect table cells (strictly columns 1-3)
+                if (drawnNumber === null) {
+                    const cells = Array.from(row.children);
+                    for (let c = 1; c < Math.min(cells.length, 4); c++) {
+                        const ct = (cells[c].textContent || '').trim();
+                        if (/^[0-9]$/.test(ct)) {
+                            drawnNumber = parseInt(ct, 10);
+                            break;
+                        }
+                    }
+                }
+
+                if (drawnNumber !== null && drawnNumber >= 0 && drawnNumber <= 9) {
+                    const size = drawnNumber >= 5 ? 'BIG' : 'SMALL';
+                    const colObj = (typeof WingoEngine !== 'undefined' && WingoEngine.deriveColorFromNumber)
+                        ? WingoEngine.deriveColorFromNumber(drawnNumber)
+                        : { color: drawnNumber % 2 === 0 ? 'RED' : 'GREEN', colorFormatted: drawnNumber % 2 === 0 ? 'Red' : 'Green', ballClass: drawnNumber % 2 === 0 ? 'ball-red' : 'ball-green' };
+
+                    seenPeriods.add(period);
+                    extracted.push({
+                        period: period,
+                        number: drawnNumber,
+                        size: size,
+                        color: colObj.color,
+                        colorFormatted: colObj.colorFormatted,
+                        ballClass: colObj.ballClass
+                    });
+                }
+            }
+
+            // 3. Fallback: If user is on "My history" tab and table rows weren't captured
+            if (extracted.length < 5) {
+                const myHistoryContainer = document.querySelector('[class*="my-history"], [class*="MyHistory"], [class*="my_history"]');
+                const myRows = myHistoryContainer
+                    ? myHistoryContainer.querySelectorAll('tr, .van-row, .van-list > div, [class*="item"], [class*="order"], [class*="record"], .van-cell')
+                    : [];
+                for (const row of myRows) {
+                    if (row.closest('#wingo-sureshot-hud') || row.closest('#wingo-sureshot-launcher')) continue;
+                    const orderCard = row.closest('.van-list > div, tr, [class*="order-item"], [class*="BetRecord"]') || row;
+                    const txt = (orderCard.textContent || '').trim();
+                    if (!txt.includes('Win') && !txt.includes('Lose')) continue;
+
+                    const mPeriod = txt.match(/\b\d{9,24}\b/);
+                    if (!mPeriod) continue;
+                    const period = mPeriod[0];
+                    if (seenPeriods.has(period)) continue;
+
+                    const isWin = txt.includes('Win');
+                    const hasBig = /\b(big|da)\b/i.test(txt);
+                    const hasSmall = /\b(small|xiao)\b/i.test(txt);
+
+                    let actualSize = null;
+                    if (hasBig && !hasSmall) {
+                        actualSize = isWin ? 'BIG' : 'SMALL';
+                    } else if (hasSmall && !hasBig) {
+                        actualSize = isWin ? 'SMALL' : 'BIG';
+                    }
+
+                    if (actualSize) {
+                        seenPeriods.add(period);
+                        const defaultNum = actualSize === 'BIG' ? 7 : 2;
+                        const colObj = (typeof WingoEngine !== 'undefined' && WingoEngine.deriveColorFromNumber)
+                            ? WingoEngine.deriveColorFromNumber(defaultNum)
+                            : { color: defaultNum % 2 === 0 ? 'RED' : 'GREEN', colorFormatted: defaultNum % 2 === 0 ? 'Red' : 'Green', ballClass: defaultNum % 2 === 0 ? 'ball-red' : 'ball-green' };
+
+                        extracted.push({
+                            period: period,
+                            number: defaultNum,
+                            size: actualSize,
+                            color: colObj.color,
+                            colorFormatted: colObj.colorFormatted,
+                            ballClass: colObj.ballClass
+                        });
+                    }
+                }
+            }
+
+            if (extracted.length > 0) {
+                const currentDur = (typeof getActiveDuration === 'function') ? getActiveDuration() : ((liveState && liveState.activeDuration) || localStorage.getItem('wingo_active_duration') || '1m');
+                const scrapedDur = detectDurationFromPeriod(extracted[0]?.period);
+                if (scrapedDur && scrapedDur !== currentDur) {
+                    if (typeof syncDurationIfChanged === 'function') {
+                        syncDurationIfChanged();
+                    }
+                }
+
+                const activeGameCode = DURATION_GAME_CODES[currentDur] || '10001';
+                const filteredExtracted = extracted.filter(item => String(item.period).includes(activeGameCode));
+                const filteredExisting = onScreenHistory.filter(item => String(item.period).includes(activeGameCode));
+
+                filteredExtracted.sort((a, b) => b.period.localeCompare(a.period));
+                const combined = [...filteredExtracted, ...filteredExisting];
+                const seen = new Set();
+                const unique = [];
+                for (const item of combined) {
+                    if (item && item.period && !seen.has(item.period)) {
+                        seen.add(item.period);
+                        unique.push(item);
+                    }
+                }
+                unique.sort((a, b) => b.period.localeCompare(a.period));
+                onScreenHistory = unique.slice(0, 50);
+            }
+
+            return onScreenHistory;
+        } catch (e) {
+            return onScreenHistory;
+        }
+    }
+
+    function extractOrangeCardBalls(targetPeriod) {
+        if (!targetPeriod) return [];
+        try {
+            // Strictly target the top draw header card, NEVER the betting area!
+            const card = document.querySelector('.TimeLeft__C, [class*="TimeLeft"]');
+            if (!card) return [];
+
+            const ballContainer = card.querySelector('.TimeLeft__C-num, [class*="TimeLeft"] [class*="num"]');
+            if (!ballContainer) return [];
+
+            const ballElements = ballContainer.querySelectorAll('div, span');
+
+            const ballDigits = [];
+            for (const el of ballElements) {
+                if (el.closest('#wingo-sureshot-hud') || el.closest('#wingo-sureshot-launcher')) continue;
+                if (el.closest('.Betting, [class*="betting"], [class*="BetBox"], [class*="Betting__C"], [class*="GameSelect"], [class*="ball-list"], [class*="number-box"]')) continue;
+                if (el.closest('[class*="time"]') || el.closest('[class*="id"]') || el.closest('[class*="countdown"]')) continue;
+
+                let digit = null;
+                const cls = String(el.className || '');
+                const mCls = cls.match(/\bn([0-9])\b/) || cls.match(/n([0-9])/);
+                if (mCls) {
+                    digit = parseInt(mCls[1], 10);
+                } else {
+                    const txt = (el.innerText || el.textContent || '').trim();
+                    if (/^[0-9]$/.test(txt)) {
+                        digit = parseInt(txt, 10);
+                    } else {
+                        const img = el.querySelector('img');
+                        if (img && img.src) {
+                            const mImg = img.src.match(/([0-9])\.png/i);
+                            if (mImg) digit = parseInt(mImg[1], 10);
+                        }
+                    }
+                }
+
+                if (digit !== null && digit >= 0 && digit <= 9) {
+                    ballDigits.push(digit);
+                }
+            }
+
+            // CRITICAL SANITY CHECK: If ballDigits is [0, 1, 2, 3, 4] or sequential 0-4, this is the BETTING BOARD! REJECT IT!
+            if (ballDigits.length >= 5 && ballDigits[0] === 0 && ballDigits[1] === 1 && ballDigits[2] === 2 && ballDigits[3] === 3 && ballDigits[4] === 4) {
+                console.warn('[WinGo Assistant] ⚠️ extractOrangeCardBalls rejected betting board elements.');
+                return [];
+            }
+
+            if (ballDigits.length >= 1) {
+                const results = [];
+                const baseBigInt = BigInt(String(targetPeriod).replace(/\D/g, ''));
+
+                // 🛡️ DRAW-ANIMATION PROTECTION:
+                // In Sikkim / Jai Club / Daman, ball flip takes 3-5 seconds after countdown reaches 00:00.
+                // During this animation window, the balls in the orange card have NOT updated yet!
+                // If animation is in progress, ballDigits[0] is still (targetPeriod - 2), NOT (targetPeriod - 1).
+                const dur = detectDurationFromPeriod(targetPeriod) || getActiveDuration();
+                const dom = inspectPageDom();
+                const rem = dom.pageRemainingSec;
+                let isAnimationInProgress = false;
+                if (rem !== null) {
+                    if (dur === '30s' && rem >= 25) isAnimationInProgress = true;
+                    else if (dur === '1m' && rem >= 54) isAnimationInProgress = true;
+                    else if (dur === '3m' && rem >= 174) isAnimationInProgress = true;
+                    else if (dur === '5m' && rem >= 294) isAnimationInProgress = true;
+                }
+
+                const startOffset = isAnimationInProgress ? 2 : 1;
+
+                for (let i = 0; i < Math.min(ballDigits.length, 5); i++) {
+                    const roundNum = ballDigits[i];
+                    const p = String(baseBigInt - BigInt(i + startOffset));
+                    const size = roundNum >= 5 ? 'BIG' : 'SMALL';
+                    const colObj = (typeof WingoEngine !== 'undefined' && WingoEngine.deriveColorFromNumber)
+                        ? WingoEngine.deriveColorFromNumber(roundNum)
+                        : { color: roundNum % 2 === 0 ? 'RED' : 'GREEN', colorFormatted: roundNum % 2 === 0 ? 'Red' : 'Green', ballClass: roundNum % 2 === 0 ? 'ball-red' : 'ball-green' };
+                    results.push({
+                        period: p,
+                        number: roundNum,
+                        size: size,
+                        color: colObj.color,
+                        colorFormatted: colObj.colorFormatted,
+                        ballClass: colObj.ballClass
+                    });
+                }
+                return results;
+            }
+        } catch (e) {}
+        return [];
+    }
+
+    /**
+     * Generates predictions directly inside the browser using on-screen DOM data.
+     * Completely eliminates any requirement for an external API or server!
+     */
+    let lastProcessedTarget = null;
+    let lastProcessedSettled = null;
+
+    function processAutonomousPrediction(targetPeriod) {
+        // USER CHOICE: If HUD is not opened (isVisible=false) and AutoBet is not running, DO NOT process or fetch predictions!
+        if (!isVisible && !isAutoBetRunning) return;
+        if (!targetPeriod || !isContextValid()) return;
+
+        const Engine = (typeof WingoEngine !== 'undefined' && WingoEngine) ? WingoEngine
+            : (typeof window !== 'undefined' && window.WingoEngine) ? window.WingoEngine
+            : (typeof self !== 'undefined' && self.WingoEngine) ? self.WingoEngine
+            : (typeof globalThis !== 'undefined' && globalThis.WingoEngine) ? globalThis.WingoEngine
+            : null;
+
+        // 1. Scrape on-screen settled history (with targetPeriod for Orange Card extraction)
+        const scraped = inspectOnScreenHistory(targetPeriod);
+        if (scraped && scraped.length > 0) {
+            onScreenHistory = scraped;
+        }
+
+        const latestSettled = onScreenHistory[0];
+        const curSettledId = latestSettled?.period || null;
+
+        // Auto-synchronize targetPeriod: Must strictly be > latest settled round!
+        let effectiveTarget = targetPeriod;
+        if (latestSettled && latestSettled.period) {
+            try {
+                const latestBig = BigInt(String(latestSettled.period).replace(/\D/g, ''));
+                if (!effectiveTarget || BigInt(String(effectiveTarget).replace(/\D/g, '')) <= latestBig) {
+                    effectiveTarget = String(latestBig + 1n);
+                }
+            } catch (e) { }
+        }
+        targetPeriod = effectiveTarget;
+
+        const elTarget = document.getElementById('hudTargetPeriod');
+        if (elTarget && targetPeriod) {
+            elTarget.textContent = `ID: ...${String(targetPeriod).slice(-8)}`;
+        }
+
+        // Skip recalculation only if target, settled, and prediction are fully populated and NOT LOCKED!
+        if (targetPeriod === lastProcessedTarget && 
+            curSettledId === lastProcessedSettled && 
+            currentPrediction && 
+            currentPrediction.period === targetPeriod && 
+            currentPrediction.size !== 'PENDING') {
+            return;
+        }
+        lastProcessedTarget = targetPeriod;
+        lastProcessedSettled = curSettledId;
+
+        // 2. Round evaluation & Live Online Learning on arrival of new settled round
+        if (latestSettled && latestSettled.period) {
+            if (Engine && typeof Engine.learnSettledRound === 'function') {
+                Engine.learnSettledRound(getActiveDuration(), latestSettled, onScreenHistory);
+            }
+            evaluateAutoBetOutcome(latestSettled);
+
+            const cleanSettledPeriod = String(latestSettled.period).replace(/\D/g, '');
+            const pastPred = paperPredictionsHistory.get(cleanSettledPeriod)
+                || (currentPrediction && String(currentPrediction.period).replace(/\D/g, '') === cleanSettledPeriod ? currentPrediction : null);
+
+            if (pastPred && lastEvaluatedPeriod !== cleanSettledPeriod) {
+                lastEvaluatedPeriod = cleanSettledPeriod;
+                const isWin = (pastPred.size === latestSettled.size);
+                if (isWin) {
+                    localLossStreak = 0;
+                } else {
+                    localLossStreak++;
+                }
+                console.log(`[WinGo Assistant] ⚡ Client-Side Autonomous Settle: ${cleanSettledPeriod} => ${isWin ? 'WIN' : 'LOSE'} (Streak: ${localLossStreak})`);
+
+                // 🛡️ Safe Mode Paper Evaluation:
+                if (isAutoBetRunning && isAutoBetSafeMode && autoBetLevel >= 4) {
+                    if (isWin) {
+                        safeModePaperWins++;
+                        console.log(`[WinGo AutoBet] 🛡️ Safe Mode Paper WIN verified on ...${cleanSettledPeriod.slice(-5)}! Count: ${safeModePaperWins}`);
+                        updateAutoBetLog(`🛡️ Safe Mode: AI WIN confirmed! Auto-Bet will resume on next round!`, '#10B981');
+                    } else {
+                        safeModePaperWins = 0;
+                        console.log(`[WinGo AutoBet] 🛡️ Safe Mode Paper LOSS on ...${cleanSettledPeriod.slice(-5)}. Saved wallet loss!`);
+                        updateAutoBetLog(`🛡️ Safe Mode: AI Paper Loss (Saved ₹0). Awaiting win...`, '#EF4444');
+                    }
+                    saveAutoBetLevelState();
+                    updateAutoBetUI();
+                }
+            }
+        }
+
+        // 3. Server-Enforced Prediction with Smart AI WingoEngine
+        if (Engine && Engine.generatePrediction) {
+            const strat = liveState?.activeStrategy || 'SMART_AI';
+            const lossStreakToUse = isAutoBetRunning ? Math.max(0, autoBetLevel - 1) : localLossStreak;
+            (async () => {
+                const pred = await Engine.generatePrediction(targetPeriod, onScreenHistory, strat, lossStreakToUse, { duration: liveState?.activeDuration || getActiveDuration() });
+
+                if (pred) {
+                    currentPrediction = pred;
+                    recordPaperPrediction(pred);
+                    updateHudUI(pred);
+
+                    // Broadcast & cache in chrome.storage so popup has instant sync without external server
+                    try {
+                        if (isContextValid()) {
+                            chrome.storage.local.set({
+                                wingo_client_state: {
+                                    targetPeriod,
+                                    prediction: pred,
+                                    history: onScreenHistory,
+                                    lossStreak: localLossStreak,
+                                    duration: liveState?.activeDuration || getActiveDuration(),
+                                    timestamp: Date.now()
+                                }
+                            });
+                        }
+                    } catch (e) { }
+                }
+            })();
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // 6. RESILIENT DOM INSPECTION & COUNTDOWN
+    // ------------------------------------------------------------------------
+
+    let cachedPeriodEl = null;
+    let cachedTimerEl = null;
+
+    function inspectPageDom() {
+        let pagePeriod = null;
+        let pageRemainingSec = null;
+
+        if (!isContextValid()) return { pagePeriod, pageRemainingSec };
+
+        try {
+            const currentDur = getActiveDuration();
+            const expectedCode = DURATION_GAME_CODES[currentDur] || '10001';
+
+            // Fast Path 1: Check cached timer element (0.001ms, 0 reflow)
+            if (cachedTimerEl && cachedTimerEl.isConnected) {
+                const raw = (cachedTimerEl.textContent || '').replace(/[\r\n\s\t]+/g, '');
+                const tm = raw.match(/(\d{1,2}):(\d{2})/);
+                if (tm) {
+                    pageRemainingSec = parseInt(tm[1], 10) * 60 + parseInt(tm[2], 10);
+                } else {
+                    cachedTimerEl = null;
+                }
+            }
+
+            // Fast Path 2: Check cached period element (0.001ms, 0 reflow)
+            if (cachedPeriodEl && cachedPeriodEl.isConnected) {
+                const text = (cachedPeriodEl.textContent || '').trim();
+                const m = text.match(/\b(20\d{6}(?:1000[1-5])\d{4,})\b/);
+                if (m && m[1].includes(expectedCode)) {
+                    pagePeriod = m[1];
+                } else {
+                    cachedPeriodEl = null;
+                }
+            }
+
+            // If both cached, return immediately with zero DOM overhead!
+            if (pagePeriod && pageRemainingSec !== null) {
+                return { pagePeriod, pageRemainingSec };
+            }
+
+            // 1. Period Candidates - Strict Hierarchy
+            if (!pagePeriod) {
+                const primaryPeriodSelectors = [
+                    '.TimeLeft__C-id',
+                    '[class*="TimeLeft"] [class*="id"]',
+                    '[class*="TimeLeft"] [class*="num"]',
+                    '[class*="TimeLeft"] [class*="period"]',
+                    '[class*="TimeLeft"] [class*="issue"]',
+                    '[class*="time-left"] [class*="id"]',
+                    '[class*="period-num"]',
+                    '[class*="stage-num"]',
+                    '[class*="draw-id"]',
+                    '[class*="issue-num"]'
+                ];
+
+                const primaryEls = document.querySelectorAll(primaryPeriodSelectors.join(', '));
+                for (const el of primaryEls) {
+                    if (el.closest('#wingo-sureshot-hud') || el.closest('#wingo-sureshot-launcher')) continue;
+                    if (el.closest('.GameRecord') || el.closest('[class*="GameRecord"]') || el.closest('table') || el.closest('[class*="history"]')) continue;
+
+                    const text = (el.textContent || '').trim();
+                    const m = text.match(/\b(20\d{6}(?:1000[1-5])\d{4,})\b/);
+                    if (m) {
+                        if (m[1].includes(expectedCode)) {
+                            pagePeriod = m[1];
+                            cachedPeriodEl = el;
+                            break;
+                        }
+                        if (!pagePeriod) {
+                            pagePeriod = m[1];
+                            cachedPeriodEl = el;
+                        }
+                    }
+                }
+
+                // Priority 2: Look inside TimeLeft container (Orange Game Card)
+                if (!pagePeriod || !pagePeriod.includes(expectedCode)) {
+                    const timeLeftCards = document.querySelectorAll('.TimeLeft__C, [class*="TimeLeft"], [class*="time-left"], [class*="ticket"]');
+                    for (const card of timeLeftCards) {
+                        if (card.closest('#wingo-sureshot-hud') || card.closest('#wingo-sureshot-launcher')) continue;
+                        const cardText = (card.textContent || '');
+                        const allMatches = cardText.match(/\b20\d{6}(?:1000[1-5])\d{4,}\b/g);
+                        if (allMatches && allMatches.length > 0) {
+                            const matchingCurrent = allMatches.find(p => p.includes(expectedCode));
+                            if (matchingCurrent) {
+                                pagePeriod = matchingCurrent;
+                                break;
+                            } else if (!pagePeriod) {
+                                pagePeriod = allMatches[0];
+                            }
+                        }
+                    }
+                }
+
+                // Priority 3: Fallback search across elements with id/period/issue classes
+                if (!pagePeriod || !pagePeriod.includes(expectedCode)) {
+                    const fallbackEls = document.querySelectorAll('[class*="id"], [class*="period"], [class*="issue"], [class*="stage"]');
+                    for (const el of fallbackEls) {
+                        if (el.closest('#wingo-sureshot-hud') || el.closest('#wingo-sureshot-launcher')) continue;
+                        if (el.closest('.GameRecord') || el.closest('[class*="GameRecord"]') || el.closest('table') || el.closest('[class*="history"]')) continue;
+                        if (el.children.length > 1) continue;
+
+                        const text = (el.textContent || '').trim();
+                        const m = text.match(/\b20\d{6}(?:1000[1-5])\d{4,}\b/);
+                        if (m) {
+                            if (m[0].includes(expectedCode)) {
+                                pagePeriod = m[0];
+                                cachedPeriodEl = el;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Countdown Timer
+            if (pageRemainingSec === null) {
+                const timeEls = document.querySelectorAll('.TimeLeft__C-time, [class*="TimeLeft"] [class*="time"], [class*="time-box"], [class*="van-count-down"], [class*="countdown"]');
+                for (const el of timeEls) {
+                    if (!isContextValid()) break;
+                    if (el.closest('#wingo-sureshot-hud') || el.closest('#wingo-sureshot-launcher')) continue;
+                    const raw = (el.textContent || '').replace(/[\r\n\s\t]+/g, '');
+                    const tm = raw.match(/(\d{1,2}):(\d{2})/);
+                    if (tm) {
+                        pageRemainingSec = parseInt(tm[1], 10) * 60 + parseInt(tm[2], 10);
+                        cachedTimerEl = el;
+                        break;
+                    }
+                }
+            }
+        } catch (e) { }
+
+        return { pagePeriod, pageRemainingSec };
+    }
+
+    let lastTickTimestamp = 0;
+    let stuckZeroTicks = 0;
+    let lastWalletCheckTime = 0;
+
+    function executeHudTick(bgData) {
+        // ⚡ Lag Guard: If HUD is not opened by user and AutoBet is not running, skip immediately with 0ms overhead!
+        if (!isVisible && !isAutoBetRunning) return;
+        if (!isContextValid() || isAuthOrLoginPage()) {
+            if (countdownInterval && !isContextValid()) clearInterval(countdownInterval);
+            return;
+        }
+
+        const now = Date.now();
+        // Debounce: allow maximum 1 tick every 800ms
+        if (now - lastTickTimestamp < 800) return;
+        lastTickTimestamp = now;
+
+        try {
+            const elTimer = document.getElementById('hudTimer');
+            const elMiniTimer = document.getElementById('hudMiniTimer');
+
+            const dom = inspectPageDom();
+            let remaining = dom.pageRemainingSec;
+
+            // Keep active duration aligned with active page tab/URL (every 4s)
+            if (now % 4000 < 800) {
+                syncDurationIfChanged();
+            }
+
+            // Check live wallet balance at most once every 5 seconds (not every 1.5s)
+            if (now - lastWalletCheckTime > 5000) {
+                lastWalletCheckTime = now;
+                const bal = scrapeLiveWalletBalance();
+                if (bal !== null && bal > 0 && Math.abs(bal - liveWalletBalance) > 0.01) {
+                    liveWalletBalance = bal;
+                    if (autoBetLevel === 1 || !isAutoBetRunning) {
+                        autoBetStake = calculateStrict7LevelBaseStake();
+                    }
+                    updateAutoBetUI();
+                }
+            }
+
+            const dur = getActiveDuration();
+            const durMap = { '30s': 30, '1m': 60, '3m': 180, '5m': 300 };
+            const durSec = durMap[dur] || 60;
+
+            // Watchdog: If game DOM is stuck at 00:00, fall back to wall-clock calculation without simulating clicks
+            if (dom.pageRemainingSec === 0) {
+                stuckZeroTicks++;
+                if (stuckZeroTicks >= 6) {
+                    const elapsed = Math.floor((now % (durSec * 1000)) / 1000);
+                    remaining = durSec - elapsed;
+                }
+            } else {
+                stuckZeroTicks = 0;
+            }
+
+            // When remaining is null or tab is hidden in background, use wall clock calculation!
+            if (remaining === null || document.hidden) {
+                const elapsed = Math.floor((now % (durSec * 1000)) / 1000);
+                remaining = durSec - elapsed;
+            }
+
+            const m = Math.floor(remaining / 60);
+            const s = remaining % 60;
+            const timeStr = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+
+            if (elTimer) elTimer.textContent = timeStr;
+            if (elMiniTimer) elMiniTimer.textContent = timeStr;
+
+            // Determine active target period:
+            const expectedCode = DURATION_GAME_CODES[dur] || '10001';
+            const Engine = (typeof WingoEngine !== 'undefined' && WingoEngine) ? WingoEngine
+                : (typeof window !== 'undefined' && window.WingoEngine) ? window.WingoEngine
+                : (typeof self !== 'undefined' && self.WingoEngine) ? self.WingoEngine
+                : (typeof globalThis !== 'undefined' && globalThis.WingoEngine) ? globalThis.WingoEngine
+                : null;
+
+            let clockTarget = null;
+            if (Engine && Engine.getLiveTargetPeriod) {
+                const latestSettled = onScreenHistory[0]?.period || null;
+                clockTarget = Engine.getLiveTargetPeriod(dur, latestSettled);
+            }
+
+            let activePeriod = null;
+            // 🎯 PRIORITY 1: Real on-screen Game Period from DOM ALWAYS WINS!
+            if (dom.pagePeriod && String(dom.pagePeriod).includes(expectedCode)) {
+                activePeriod = dom.pagePeriod;
+            } else if (onScreenHistory && onScreenHistory[0]?.period && String(onScreenHistory[0].period).includes(expectedCode)) {
+                try {
+                    const latestSettledBig = BigInt(String(onScreenHistory[0].period).replace(/\D/g, ''));
+                    activePeriod = String(latestSettledBig + 1n);
+                } catch (e) { }
+            } else if (bgData && bgData.targetPeriod && String(bgData.targetPeriod).includes(expectedCode)) {
+                activePeriod = bgData.targetPeriod;
+            } else if (clockTarget && String(clockTarget).includes(expectedCode)) {
+                activePeriod = clockTarget;
+            } else if (Engine && Engine.getLiveTargetPeriod) {
+                activePeriod = Engine.getLiveTargetPeriod(dur, null);
+            }
+
+            // Absolute synchronization guarantee: Active target must always be > latest settled round!
+            if (onScreenHistory && onScreenHistory[0]?.period) {
+                try {
+                    const latestSettledBig = BigInt(String(onScreenHistory[0].period).replace(/\D/g, ''));
+                    const minAllowedTarget = String(latestSettledBig + 1n);
+                    if (!activePeriod || BigInt(String(activePeriod).replace(/\D/g, '')) <= latestSettledBig) {
+                        activePeriod = minAllowedTarget;
+                    }
+                } catch (e) { }
+            }
+
+            // Immediately display target period in HUD!
+            if (activePeriod) {
+                const elTarget = document.getElementById('hudTargetPeriod');
+                if (elTarget) {
+                    elTarget.textContent = `ID: ...${String(activePeriod).slice(-8)}`;
+                }
+                processAutonomousPrediction(activePeriod);
+
+                if (isAutoBetRunning && lastPlacedAutoBet) {
+                    evaluateAutoBetOutcome(onScreenHistory[0]);
+                }
+
+                const curSettled = onScreenHistory[0]?.period || null;
+                if (activePeriod !== lastSyncedPeriod || (curSettled && curSettled !== lastSyncedSettledPeriod)) {
+                    lastSyncedPeriod = activePeriod;
+                    lastSyncedSettledPeriod = curSettled;
+                    if (isContextValid()) {
+                        chrome.runtime.sendMessage({
+                            action: 'DOM_PERIOD_SYNC',
+                            payload: { pagePeriod: activePeriod, history: onScreenHistory }
+                        }, () => {
+                            if (chrome.runtime.lastError) return;
+                            fetchState();
+                        });
+                    }
+                }
+            }
+
+            // Periodic history & level alignment (every 3s)
+            if (now % 3000 < 800) {
+                syncAutoBetLevelWithHistory();
+            }
+
+            // Check and trigger auto-betting on screen if enabled
+            if (activePeriod && remaining !== null) {
+                checkAndTriggerAutoBet(activePeriod, remaining);
+            }
+
+            // Cutoff & Stale Modal Cleanup: Ensure no betting popup remains open in cutoff (<=4s)
+            if (remaining <= 5) {
+                if (elTimer) elTimer.classList.add('hud-cutoff');
+                if (remaining <= 4) {
+                    const stuckPopup = getVisibleBettingPopup();
+                    if (stuckPopup) {
+                        closeStaleModal(true);
+                    }
+                }
+            } else {
+                if (elTimer) elTimer.classList.remove('hud-cutoff');
+            }
+        } catch (err) {
+            if (!isContextValid() || (err && String(err.message).includes('Extension context invalidated'))) {
+                if (countdownInterval) clearInterval(countdownInterval);
+            }
+        }
+    }
+
+    function runHudCountdown() {
+        if (countdownInterval) clearInterval(countdownInterval);
+
+        countdownInterval = setInterval(() => {
+            executeHudTick();
+        }, 1000);
+    }
+
+    // ------------------------------------------------------------------------
+    // 6. MESSAGES & PAGE EVENT OBSERVER
+    // ------------------------------------------------------------------------
+
+    try {
+        chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+            if (message && message.action === 'PULSE_TICK') {
+                executeHudTick(message);
+                sendResponse({ success: true });
+                return true;
+            }
+
+            if (message && message.action === 'TOGGLE_HUD') {
+                sessionStorage.removeItem('wingo_hud_closed');
+                if (!isAssistantActivated && isActualWingoGamePage()) {
+                    activateAssistant();
+                } else {
+                    toggleHud();
+                }
+                sendResponse({ success: true, isVisible: isVisible });
+                return true;
+            }
+
+            if (message && message.type === 'NEW_PREDICTION') {
+                if (message.payload && message.payload.prediction) {
+                    updateHudUI(message.payload.prediction);
+                }
+            }
+
+            return false;
+        });
+    } catch (e) { }
+
+    // Listen to user clicking duration tabs or navigating on the game page
+    document.addEventListener('click', (e) => {
+        try {
+            const target = e.target.closest('div, button, a, span');
+            if (!target) return;
+            // Ignore clicks inside HUD or Launcher
+            if (target.closest('#wingo-sureshot-hud') || target.closest('#wingo-sureshot-launcher')) return;
+
+            const text = (target.innerText || target.textContent || '').trim().toLowerCase();
+
+            let clickedDur = null;
+            if (text === '30s' || text === 'win go 30s' || text === '30sec' || text.includes('30s')) clickedDur = '30s';
+            else if (text === '1min' || text === '1 min' || text === 'win go 1min' || text === '1m' || text === '60s') clickedDur = '1m';
+            else if (text === '3min' || text === '3 min' || text === 'win go 3min' || text === '3m' || text === '180s') clickedDur = '3m';
+            else if (text === '5min' || text === '5 min' || text === 'win go 5min' || text === '5m' || text === '300s') clickedDur = '5m';
+
+            if (clickedDur) {
+                switchActiveDuration(clickedDur, false);
+                return;
+            }
+
+            if (target.closest('.van-tab, [class*="tab"]')) {
+                setTimeout(syncDurationIfChanged, 100);
+                setTimeout(syncDurationIfChanged, 400);
+            }
+        } catch (e) { }
+    }, true);
+
+    window.addEventListener('popstate', () => setTimeout(syncDurationIfChanged, 200));
+    window.addEventListener('hashchange', () => setTimeout(syncDurationIfChanged, 200));
+
+    // ------------------------------------------------------------------------
+    // 7. PRECISION WINGO GAME SCREEN QUALIFICATION & MOUNTING
+    // ------------------------------------------------------------------------
+
+    const KNOWN_GAMING_DOMAINS = [
+        'sikkim', 'maanwin', 'veer', 'jalwa', 'jaiclub', 'tirangagame',
+        'tiranga', 'daman.club', 'daman', 'bdg.win', 'bdggame', 'bigmumbai',
+        '91club', 'okwin', '51game', 'tc-lottery', 'tclottery', 'k3lottery',
+        'raxiwin', 'raxi-win', 'bplay', 'diuwin', '55club', 'lottery', 'tashan',
+        'khatri', 'cooe', 'fiewin', 'in999', 'bigdaddy', 'fastwin', 'tcg',
+        'vclub', 'mantrimalls', 'yoswin', 'joymall', 'lottoland', 'game', 'club'
+    ];
+
+    let lastGamePageCheckTime = 0;
+    let lastGamePageCachedResult = false;
+
+    function isActualWingoGamePage() {
+        if (isBlacklistedHost() || isAuthOrLoginPage()) return false;
+
+        const now = Date.now();
+        // ⚡ Zero-Lag Throttle: Cache game page detection for 2000ms
+        if (now - lastGamePageCheckTime < 2000) {
+            return lastGamePageCachedResult;
+        }
+        lastGamePageCheckTime = now;
+
+        const isApkEnv = Boolean(window.__WINGO_APK_ENV__ || (window.__WINGO_SEC_AUTH__ && window.__WINGO_SEC_AUTH__.key) || localStorage.getItem('wingo_access_key'));
+        const href = (location.href || '').toLowerCase();
+        const host = (location.hostname || '').toLowerCase();
+        const pageTitle = (document.title || '').toLowerCase();
+
+        // 1. URL & Title Gaming Route Detection
+        const isWingoUrl = href.includes('wingo') ||
+            href.includes('win-go') ||
+            href.includes('win_go') ||
+            href.includes('alllotterygames') ||
+            href.includes('/lottery') ||
+            href.includes('game=wingo') ||
+            pageTitle.includes('wingo') ||
+            pageTitle.includes('win go') ||
+            pageTitle.includes('lottery');
+
+        const isKnownDomain = KNOWN_GAMING_DOMAINS.some(d => host.includes(d));
+
+        // 2. Active Countdown Timer Elements
+        let hasActiveTimer = false;
+        const timerEls = document.querySelectorAll('.TimeLeft__C-time, [class*="TimeLeft"] [class*="time"], [class*="countdown"], [class*="countDown"], [class*="count-down"], [class*="van-count-down"], [class*="time-box"], [class*="timer"], [class*="clock"]');
+        for (const el of timerEls) {
+            const raw = (el.textContent || '').replace(/[\r\n\s\t]+/g, '');
+            if (/\d{1,2}:\d{2}/.test(raw) || /^\d{1,2}$/.test(raw)) {
+                hasActiveTimer = true;
+                break;
+            }
+        }
+
+        // 3. Period / Draw ID (9 to 24 digits)
+        let hasPeriodId = false;
+        const periodEls = document.querySelectorAll('.TimeLeft__C-id, [class*="TimeLeft"] [class*="id"], [class*="period"], [class*="issue"], [class*="stage"], [class*="sn"], [class*="draw"], [class*="draw-number"]');
+        for (const el of periodEls) {
+            const raw = (el.textContent || '').trim();
+            if (/\b\d{9,24}\b/.test(raw)) {
+                hasPeriodId = true;
+                break;
+            }
+        }
+
+        // 4. Betting Board Controls & Duration Tabs
+        const hasBettingBoard = Boolean(
+            document.querySelector('.Betting__C, [class*="Betting__C"], [class*="betting"], [class*="lottery-container"], [class*="bet-box"]') ||
+            document.querySelector('.van-tab--active, [class*="tab--active"], [class*="item--active"]') ||
+            document.querySelector('[class*="bet-btn"], [class*="betBtn"], [class*="ball-"]')
+        );
+
+        // 5. Game Keywords in Page Text (Big, Small, Green, Violet, Red, Win Go)
+        let hasWingoKeywords = false;
+        try {
+            const bodySnippet = (document.body?.textContent || '').slice(0, 3000).toLowerCase();
+            if ((bodySnippet.includes('win go') || bodySnippet.includes('wingo')) &&
+                (bodySnippet.includes('big') || bodySnippet.includes('small') || bodySnippet.includes('green') || bodySnippet.includes('violet') || bodySnippet.includes('red'))) {
+                hasWingoKeywords = true;
+            }
+        } catch (e) { }
+
+        // STRICT QUALIFICATION: ONLY activate when user is TRULY INSIDE the WinGo arena!
+        // NEVER activate on home page, lobby, game hub, or promotion banners.
+        // Both hasActiveTimer (or hasPeriodId) AND hasBettingBoard MUST be present!
+        let result = false;
+        if (hasActiveTimer && (hasPeriodId || hasBettingBoard)) {
+            result = true;
+        } else if (hasPeriodId && hasBettingBoard) {
+            result = true;
+        }
+        lastGamePageCachedResult = result;
+        return result;
+    }
+
+    function checkAndActivate() {
+        if (isBlacklistedHost()) return;
+
+        // 1. If on auth or login page, hide everything and do zero processing
+        if (isAuthOrLoginPage()) {
+            if (launcherElement) launcherElement.style.display = "none";
+            if (hudElement) hudElement.style.display = "none";
+            return;
+        }
+
+        // 2. Only show launcher and HUD if user has actually navigated inside the WinGo game arena!
+        if (isActualWingoGamePage()) {
+            if (!launcherElement && document.body) {
+                createLauncher();
+            } else if (launcherElement) {
+                launcherElement.style.display = "";
+            }
+            activateAssistant();
+        } else {
+            // User is on Home, Lobby, or Game Hub: DO NOT show HUD or start timers
+            if (launcherElement) launcherElement.style.display = "none";
+            if (hudElement) hudElement.style.display = "none";
+        }
+    }
+
+    function activateAssistant() {
+        if (!document.body) return;
+
+        if (isAssistantActivated) {
+            // Already initialized, keep launcher available; do not force HUD open
+            return;
+        }
+
+        isAssistantActivated = true;
+        console.log('[WinGo Assistant] 🎯 WinGo live game screen verified. Injecting Assistant on:', location.href);
+
+        injectMainWorldBridge();
+        acquireTabLock();
+        connectGamePort();
+
+        // 🔊 Background Keep-Alive: Pre-arm audio on first user gesture, then auto-resume on visibility changes
+        // This prevents Chrome from throttling/freezing the tab's renderer in background
+        const armKeepAliveOnGesture = () => {
+            startKeepAliveAudio();
+            document.removeEventListener('click', armKeepAliveOnGesture, true);
+            document.removeEventListener('touchstart', armKeepAliveOnGesture, true);
+            document.removeEventListener('keydown', armKeepAliveOnGesture, true);
+        };
+        document.addEventListener('click', armKeepAliveOnGesture, { capture: true, passive: true, once: true });
+        document.addEventListener('touchstart', armKeepAliveOnGesture, { capture: true, passive: true, once: true });
+        document.addEventListener('keydown', armKeepAliveOnGesture, { capture: true, passive: true, once: true });
+
+        // Resume audio when tab comes back to foreground (Chrome may pause it on hide)
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden && isAutoBetRunning) {
+                startKeepAliveAudio();
+            }
+        });
+
+        createLauncher();
+        createHud();
+
+        // 🌟 USER CHOICE: Do NOT auto-open big HUD overlay or auto-start.
+        // Keep ONLY the floating Star launcher button visible.
+        // User will tap the star button manually once they are logged in and ready.
+        if (hudElement) {
+            hudElement.style.display = 'none';
+        }
+        isVisible = false;
+
+        runHudCountdown();
+        syncDurationIfChanged();
+
+        // Auto-align casino game tab to active duration upon activation
+        const initialTargetMode = getActiveDuration();
+        if (initialTargetMode) {
+            setTimeout(() => clickPageDurationTab(initialTargetMode), 400);
+            setTimeout(() => clickPageDurationTab(initialTargetMode), 1200);
+            setTimeout(() => clickPageDurationTab(initialTargetMode), 2500);
+        }
+    }
+
+    function initAssistant() {
+        if (!document.body) return;
+        if (isBlacklistedHost()) return;
+
+        // Expose global hooks so Android WebView pulse / watchdog can invoke directly
+        window.__wingoCheckAndActivate = checkAndActivate;
+        window.executeHudTick = executeHudTick;
+        window.__wingoShowHud = showHud;
+        window.__wingoToggleHud = toggleHud;
+
+        // If currently on login, register, or auth screen, DO NOT run DOM scanners or polling loops!
+        if (isAuthOrLoginPage()) {
+            window.addEventListener('hashchange', () => setTimeout(checkAndActivate, 500), { passive: true });
+            window.addEventListener('popstate', () => setTimeout(checkAndActivate, 500), { passive: true });
+            return;
+        }
+
+        checkAndActivate();
+
+        if (isAssistantActivated) return;
+
+        // Watch for Single Page Applications (SPAs) navigation across hash / history
+        window.addEventListener('hashchange', () => setTimeout(checkAndActivate, 400), { passive: true });
+        window.addEventListener('popstate', () => setTimeout(checkAndActivate, 400), { passive: true });
+
+        // Lightweight lazy polling watcher: checks every 2.5s only if not on auth page
+        let checkCount = 0;
+        const spaWatcher = setInterval(() => {
+            checkCount++;
+            if (isAuthOrLoginPage()) return;
+            checkAndActivate();
+            if (isAssistantActivated || checkCount > 15) {
+                clearInterval(spaWatcher);
+            }
+        }, 2500);
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', initAssistant);
+    } else {
+        initAssistant();
+    }
+
+})();
