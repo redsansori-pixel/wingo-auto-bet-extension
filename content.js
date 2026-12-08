@@ -727,38 +727,42 @@
                 <div class="hud-strategy-footnote" id="hudStrategyFootnote">
                     🧠 Smart AI Adaptive Brain v2.0: Calibrating live consensus...
                 </div>
-                <!-- AI Signal Strip -->
-                <div id="hudSignalStrip" style="background:#0A0F1E;border:1px solid #1E293B;border-radius:6px;padding:5px 8px;margin-bottom:4px;font-size:10px;">
-                    <div style="display:flex;align-items:center;gap:6px;margin-bottom:3px;">
-                        <span style="color:#475569;font-size:9px;font-weight:700;min-width:32px;">PAR</span>
-                        <div style="flex:1;height:5px;border-radius:2px;overflow:hidden;background:#0F172A;display:flex;">
-                            <div id="hudSigEvenBar" style="width:50%;background:#EF4444;height:100%;transition:width 0.4s;"></div>
-                            <div id="hudSigOddBar" style="width:50%;background:#10B981;height:100%;transition:width 0.4s;"></div>
+                <!-- AI Brain Strip -->
+                <div id="hudBrainStrip" style="background:#060D1A;border:1px solid #1E3A5F;border-radius:6px;padding:6px 8px;margin-bottom:4px;font-size:10px;">
+                    <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">
+                        <span style="font-size:8px;color:#38BDF8;font-weight:800;letter-spacing:.06em;">🧠 AI BRAIN</span>
+                        <span id="hudBrainPattern" style="font-size:10px;font-weight:900;color:#F59E0B;">--</span>
+                        <span id="hudBrainPos" style="font-size:8px;color:#475569;"></span>
+                        <span style="flex:1;"></span>
+                        <span id="hudBrainDots" style="font-size:9px;letter-spacing:1px;color:#64748B;font-weight:700;"></span>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:6px;margin-bottom:5px;">
+                        <span style="font-size:8px;color:#475569;font-weight:700;min-width:70px;">BRAIN SIGNAL</span>
+                        <span id="hudBrainPred" style="font-size:11px;font-weight:800;padding:2px 9px;border-radius:4px;background:#0F172A;color:#94A3B8;border:1px solid #334155;">--</span>
+                        <span id="hudBrainConf" style="font-size:10px;font-weight:700;color:#F59E0B;">--%</span>
+                        <span id="hudBrainStrat" style="font-size:8px;color:#475569;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
+                    </div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;">
+                        <div style="text-align:center;background:#0F172A;border:1px solid #F59E0B;border-radius:4px;padding:4px 2px;">
+                            <div style="font-size:8px;color:#F59E0B;font-weight:700;">★ #1</div>
+                            <div id="hudBrainN1" style="font-size:14px;font-weight:900;color:#38BDF8;">?</div>
+                            <div id="hudBrainP1" style="font-size:8px;color:#94A3B8;">--%</div>
+                            <div id="hudBrainC1" style="font-size:7px;color:#64748B;">--</div>
                         </div>
-                        <span id="hudSigParityVal" style="color:#94A3B8;font-size:9px;min-width:52px;text-align:right;">E:-- O:--</span>
-                        <span id="hudSigParityFlag" style="font-size:9px;color:#F59E0B;font-weight:800;min-width:30px;"></span>
-                    </div>
-                    <div style="display:flex;align-items:center;gap:8px;margin-bottom:3px;">
-                        <span style="color:#475569;font-size:9px;font-weight:700;min-width:32px;">BNDRY</span>
-                        <span id="hudSigBoundaryVal" style="color:#94A3B8;flex:1;font-size:9px;">None</span>
-                        <span style="color:#475569;font-size:9px;font-weight:700;">STREAK</span>
-                        <span id="hudSigStreakVal" style="color:#94A3B8;font-size:9px;">--</span>
-                        <span id="hudSigStreakFlag" style="font-size:9px;font-weight:800;color:#EF4444;"></span>
-                    </div>
-                    <div style="display:flex;align-items:center;gap:6px;margin-bottom:3px;">
-                        <span style="color:#475569;font-size:9px;font-weight:700;min-width:32px;">MOM</span>
-                        <div style="flex:1;height:5px;border-radius:2px;overflow:hidden;background:#0F172A;">
-                            <div id="hudSigMomBar" style="width:20%;height:100%;background:linear-gradient(90deg,#10B981,#F59E0B,#EF4444);transition:width 0.4s;"></div>
+                        <div style="text-align:center;background:#0F172A;border:1px solid #1E293B;border-radius:4px;padding:4px 2px;">
+                            <div style="font-size:8px;color:#94A3B8;font-weight:700;">#2</div>
+                            <div id="hudBrainN2" style="font-size:14px;font-weight:900;color:#94A3B8;">?</div>
+                            <div id="hudBrainP2" style="font-size:8px;color:#94A3B8;">--%</div>
+                            <div id="hudBrainC2" style="font-size:7px;color:#64748B;">--</div>
                         </div>
-                        <span id="hudSigMomVal" style="color:#94A3B8;font-size:9px;min-width:30px;text-align:right;">1&times;</span>
+                        <div style="text-align:center;background:#0F172A;border:1px solid #1E293B;border-radius:4px;padding:4px 2px;">
+                            <div style="font-size:8px;color:#94A3B8;font-weight:700;">#3</div>
+                            <div id="hudBrainN3" style="font-size:14px;font-weight:900;color:#94A3B8;">?</div>
+                            <div id="hudBrainP3" style="font-size:8px;color:#94A3B8;">--%</div>
+                            <div id="hudBrainC3" style="font-size:7px;color:#64748B;">--</div>
+                        </div>
                     </div>
-                    <div style="font-size:8px;color:#334155;text-align:center;padding-top:2px;">PRNG Independent &middot; Each round is 50/50</div>
-                    <div style="display:flex;align-items:center;gap:6px;padding-top:4px;border-top:1px solid #1E293B;margin-top:3px;">
-                        <span style="font-size:8px;color:#64748B;min-width:76px;font-weight:700;letter-spacing:.06em;">LOCAL SIGNAL</span>
-                        <span id="hudLocalPredBanner" style="font-size:11px;font-weight:800;padding:2px 8px;border-radius:4px;background:#0F172A;color:#94A3B8;border:1px solid #334155;">--</span>
-                        <span id="hudLocalPredConf" style="font-size:10px;font-weight:700;color:#F59E0B;">--%</span>
-                        <span id="hudLocalPredReason" style="font-size:8px;color:#475569;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
-                    </div>                </div>
+                </div>
                 <!-- Auto-Bet Control Panel -->
                 <div class="hud-autobet-section">
                     <div class="hud-autobet-header">
@@ -1790,167 +1794,115 @@
     }
 
 
-    function computeSignals(history) {
-        if (!Array.isArray(history) || history.length === 0) {
-            return { sampleSize: 0, evenCount: 0, oddCount: 0, evenPct: 50, oddPct: 50,
-                     parityFlag: false, parityLabel: 'NO DATA',
-                     boundaryHits: [], boundaryFlag: false, lastBoundary: null,
-                     streak: 0, streakSide: null, streakDefense: false,
-                     momentum: 0, momentumPct: 0 };
-        }
-        const w20 = history.slice(0, 20);
-        const evenCount = w20.filter(r => r.number !== null && r.number !== undefined && Number(r.number) % 2 === 0).length;
-        const oddCount = w20.length - evenCount;
-        const evenPct = w20.length > 0 ? Math.round(evenCount / w20.length * 100) : 50;
-        const oddPct = 100 - evenPct;
-        const parityFlag = w20.length >= 10 && (evenPct < 35 || oddPct < 35);
-        const parityLabel = !parityFlag ? 'BALANCED' : (evenPct <= oddPct ? 'ODD DOMINANT' : 'EVEN DOMINANT');
-        const w5 = history.slice(0, 5);
-        const boundaryHits = w5.filter(r => Number(r.number) === 0 || Number(r.number) === 5);
-        const boundaryFlag = boundaryHits.length > 0;
-        const lastBoundary = boundaryFlag ? boundaryHits[0] : null;
-        let streak = 0;
-        const streakSide = (history.length > 0 && history[0].size) ? history[0].size : null;
-        if (streakSide) {
-            for (let i = 0; i < history.length; i++) {
-                if (history[i].size === streakSide) streak++;
-                else break;
+    // ── Smart AI Adaptive Brain v1.0 — HUD ──────────────────────────────────
+    var HUD_BRAIN_PATTERNS = [
+        { name: '1A1B', cycle: [1,1] }, { name: '2A2B', cycle: [2,2] },
+        { name: '3A3B', cycle: [3,3] }, { name: '4A4B', cycle: [4,4] },
+        { name: '1A2B', cycle: [1,2] }, { name: '2A1B', cycle: [2,1] },
+        { name: '1A3B', cycle: [1,3] }, { name: '3A1B', cycle: [3,1] },
+        { name: '3A2B', cycle: [3,2] }, { name: '2A3B', cycle: [2,3] },
+        { name: '4A1B', cycle: [4,1] }, { name: '4A2B', cycle: [4,2] },
+        { name: '4A3B', cycle: [4,3] }, { name: '5A1B', cycle: [5,1] },
+    ];
+    var HUD_DIGIT_COLOR = ['V+Red','Grn','Red','Grn','Red','V+Grn','Red','Grn','Red','Grn'];
+    var HUD_ANTI_BIG  = [6,8,5,9,7];
+    var HUD_ANTI_SMALL = [2,4,3,1,0];
+
+    function hudBrainGetSizes(history) {
+        return history.map(r => (Number(r.number) >= 5 ? 'B' : 'S'));
+    }
+    function hudBrainScorePattern(sizes, cycle) {
+        var len = cycle[0] + cycle[1];
+        var best = 0;
+        for (var ph = 0; ph < len; ph++) {
+            var match = 0, total = 0;
+            for (var i = 0; i < sizes.length && i < 20; i++) {
+                var pos = (ph + i) % len;
+                var exp = pos < cycle[0] ? 'B' : 'S';
+                if (sizes[i] === exp) match++;
+                total++;
             }
+            var sc = total > 0 ? match / total : 0;
+            if (sc > best) best = sc;
         }
-        const streakDefense = streak >= 5;
-        const momentum = Math.min(5, Math.max(1, streak));
-        const momentumPct = Math.min(100, momentum * 20);
-        return { sampleSize: w20.length, evenCount, oddCount, evenPct, oddPct,
-                 parityFlag, parityLabel,
-                 boundaryHits, boundaryFlag, lastBoundary,
-                 streak, streakSide, streakDefense,
-                 momentum, momentumPct };
+        return best;
     }
-
-    function updateHudSignals(history) {
-        const sig = computeSignals(history);
-        const evenBar    = document.getElementById('hudSigEvenBar');
-        if (!evenBar) return;
-        const oddBar     = document.getElementById('hudSigOddBar');
-        const parityVal  = document.getElementById('hudSigParityVal');
-        const parityFlag = document.getElementById('hudSigParityFlag');
-        const boundaryVal = document.getElementById('hudSigBoundaryVal');
-        const streakVal  = document.getElementById('hudSigStreakVal');
-        const streakFlag = document.getElementById('hudSigStreakFlag');
-        const momBar     = document.getElementById('hudSigMomBar');
-        const momVal     = document.getElementById('hudSigMomVal');
-        evenBar.style.width = sig.evenPct + '%';
-        if (oddBar) oddBar.style.width = sig.oddPct + '%';
-        if (parityVal) parityVal.textContent = 'E:' + sig.evenCount + ' O:' + sig.oddCount;
-        if (parityFlag) parityFlag.textContent = sig.parityFlag ? '\u26A0\uFE0F ' + sig.parityLabel : '';
-        if (boundaryVal) {
-            boundaryVal.textContent = (sig.boundaryFlag && sig.lastBoundary)
-                ? '\uD83D\uDFE3 Digit ' + sig.lastBoundary.number : 'None';
-            boundaryVal.style.color = sig.boundaryFlag ? '#9333EA' : '#94A3B8';
-        }
-        if (streakVal) streakVal.textContent = sig.streakSide
-            ? sig.streakSide + ' \xD7' + sig.streak : '--';
-        if (streakFlag) streakFlag.textContent = sig.streakDefense
-            ? '\u26D4 ' + sig.streak + '+' : '';
-        if (momBar) momBar.style.width = sig.momentumPct + '%';
-        if (momVal) momVal.textContent = sig.momentum + '\xD7' + (sig.momentum >= 5 ? ' MAX' : '');
-    }
-
-    // --- HUD Local Prediction (platform anti-streak model) ---
-    let hudCfgMode = 'contrarian';
-    let hudCfgThreshold = 3;
-
-    // Load saved config
-    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-        chrome.storage.local.get(['wingo_local_cfg'], function(r) {
-            if (r && r.wingo_local_cfg) {
-                if (r.wingo_local_cfg.mode)      hudCfgMode      = r.wingo_local_cfg.mode;
-                if (r.wingo_local_cfg.threshold) hudCfgThreshold = r.wingo_local_cfg.threshold;
-            }
-        });
-    }
-
-    function computeLocalPredictionHud(history) {
-        if (!Array.isArray(history) || history.length < 2) {
-            return { size: null, confidence: 0, reason: 'Need 2+ records' };
-        }
-        const recentSide = history[0].size;
-        if (!recentSide || recentSide === 'PENDING') {
-            return { size: null, confidence: 0, reason: 'No settled side' };
-        }
-        let streak = 1;
-        for (let i = 1; i < history.length; i++) {
-            if (history[i].size === recentSide) streak++;
+    function hudBrainDetect(sizes) {
+        var streak = 1;
+        for (var i = 1; i < sizes.length; i++) {
+            if (sizes[i] === sizes[0]) streak++;
             else break;
         }
-        let zigzag = 0;
-        for (let i = 0; i < history.length - 1; i++) {
-            if (history[i].size !== history[i + 1].size) zigzag++;
-            else break;
+        if (streak >= 6) return { name: 'LONG RUN', cycle: null, score: 1, pos: streak, next: sizes[0] === 'B' ? 'SMALL' : 'BIG' };
+        var best = null, bestScore = 0;
+        for (var p = 0; p < HUD_BRAIN_PATTERNS.length; p++) {
+            var pat = HUD_BRAIN_PATTERNS[p];
+            var sc = hudBrainScorePattern(sizes, pat.cycle);
+            if (sc > bestScore) { bestScore = sc; best = pat; }
         }
-        const opp = recentSide === 'BIG' ? 'SMALL' : 'BIG';
-        if (hudCfgMode === 'contrarian') {
-            if (streak >= hudCfgThreshold) {
-                return { size: opp, confidence: Math.min(90, 60 + streak * 7),
-                         reason: 'Anti-streak ' + streak + '\xD7 \u2192 FLIP' };
+        if (!best) return { name: '--', cycle: null, score: 0, pos: 0, next: null };
+        var len2 = best.cycle[0] + best.cycle[1];
+        var ph2 = 0, top = 0;
+        for (var ph = 0; ph < len2; ph++) {
+            var match = 0;
+            for (var i = 0; i < sizes.length && i < 20; i++) {
+                var pos2 = (ph + i) % len2;
+                var exp2 = pos2 < best.cycle[0] ? 'B' : 'S';
+                if (sizes[i] === exp2) match++;
             }
-            if (zigzag >= 2) {
-                return { size: recentSide, confidence: 68, reason: 'Zigzag\u2192CONTINUE' };
-            }
-            return { size: recentSide, confidence: 55, reason: 'Short streak\u2192HOLD' };
+            if (match > top) { top = match; ph2 = ph; }
         }
-        if (hudCfgMode === 'momentum') {
-            return { size: recentSide, confidence: Math.min(85, 55 + streak * 5),
-                     reason: 'Momentum ' + streak + '\xD7' };
-        }
-        if (streak >= hudCfgThreshold) {
-            return { size: opp, confidence: Math.min(85, 60 + streak * 5),
-                     reason: 'Balanced flip ' + streak + '\xD7' };
-        }
-        if (zigzag >= 2) {
-            return { size: recentSide, confidence: 70, reason: 'Zigzag\u2192CONTINUE' };
-        }
-        return { size: recentSide, confidence: 55, reason: 'Balanced momentum' };
+        var nextPos = (ph2 + sizes.length) % len2;
+        var nextSize = nextPos < best.cycle[0] ? 'BIG' : 'SMALL';
+        return { name: best.name, cycle: best.cycle, score: bestScore, pos: (sizes.length % len2) + 1, next: nextSize };
+    }
+    function hudBrainCandidates(predictedSize, history) {
+        var pool = predictedSize === 'BIG' ? HUD_ANTI_BIG.slice() : HUD_ANTI_SMALL.slice();
+        var recent = history.slice(0, 3).map(r => Number(r.number));
+        var weights = pool.map(d => ({ d: d, w: 100 - (recent.indexOf(d) >= 0 ? 20 : 0) }));
+        weights.sort((a, b) => b.w - a.w);
+        var total = weights.reduce((s, x) => s + x.w, 0);
+        return weights.slice(0, 3).map(x => ({ num: x.d, prob: Math.round(x.w / total * 100), color: HUD_DIGIT_COLOR[x.d] }));
     }
 
-    function updateHudLocalPrediction(history) {
-        const banner = document.getElementById('hudLocalPredBanner');
-        const conf   = document.getElementById('hudLocalPredConf');
-        const reason = document.getElementById('hudLocalPredReason');
-        if (!banner) return;
-        const pred = computeLocalPredictionHud(history);
-        if (!pred.size) {
-            banner.textContent = '--';
-            banner.style.color = '#94A3B8';
-            banner.style.borderColor = '#334155';
-            banner.style.background = '#0F172A';
-            if (conf)   conf.textContent = '--%';
-            if (reason) reason.textContent = pred.reason || '';
-            return;
+    function updateHudBrain(history) {
+        var patEl = document.getElementById('hudBrainPattern');
+        if (!patEl) return;
+        var posEl   = document.getElementById('hudBrainPos');
+        var dotsEl  = document.getElementById('hudBrainDots');
+        var predEl  = document.getElementById('hudBrainPred');
+        var confEl  = document.getElementById('hudBrainConf');
+        var stratEl = document.getElementById('hudBrainStrat');
+        var n1 = document.getElementById('hudBrainN1'), p1 = document.getElementById('hudBrainP1'), c1 = document.getElementById('hudBrainC1');
+        var n2 = document.getElementById('hudBrainN2'), p2 = document.getElementById('hudBrainP2'), c2 = document.getElementById('hudBrainC2');
+        var n3 = document.getElementById('hudBrainN3'), p3 = document.getElementById('hudBrainP3'), c3 = document.getElementById('hudBrainC3');
+        if (!Array.isArray(history) || history.length < 3) {
+            patEl.textContent = 'LOADING...'; return;
         }
-        banner.textContent = pred.size;
-        if (pred.size === 'BIG') {
-            banner.style.color = '#EF4444';
-            banner.style.borderColor = '#EF4444';
-            banner.style.background = 'rgba(239,68,68,.15)';
-        } else {
-            banner.style.color = '#10B981';
-            banner.style.borderColor = '#10B981';
-            banner.style.background = 'rgba(16,185,129,.15)';
+        var sizes = hudBrainGetSizes(history);
+        var det = hudBrainDetect(sizes);
+        patEl.textContent = det.name;
+        if (posEl) posEl.textContent = det.cycle ? 'pos ' + det.pos : '';
+        if (dotsEl) dotsEl.textContent = sizes.slice(0, 8).map(s => s === 'B' ? '●' : '○').join('');
+        var predicted = det.next || (sizes[0] === 'B' ? 'SMALL' : 'BIG');
+        var conf = Math.round((det.score || 0.6) * 100);
+        if (predEl) {
+            predEl.textContent = predicted;
+            predEl.style.color = predicted === 'BIG' ? '#EF4444' : '#10B981';
+            predEl.style.borderColor = predicted === 'BIG' ? '#EF4444' : '#10B981';
+            predEl.style.background = predicted === 'BIG' ? 'rgba(239,68,68,.15)' : 'rgba(16,185,129,.15)';
         }
-        if (conf)   conf.textContent = pred.confidence + '%';
-        if (reason) reason.textContent = pred.reason;
-
-        // Sync config changes from popup storage
-        if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-            chrome.storage.local.get(['wingo_local_cfg'], function(r) {
-                if (r && r.wingo_local_cfg) {
-                    if (r.wingo_local_cfg.mode)      hudCfgMode      = r.wingo_local_cfg.mode;
-                    if (r.wingo_local_cfg.threshold) hudCfgThreshold = r.wingo_local_cfg.threshold;
-                }
-            });
+        if (confEl) confEl.textContent = conf + '%';
+        if (stratEl) stratEl.textContent = det.name === 'LONG RUN' ? 'Run break imminent' : 'Pattern ' + det.name;
+        var cands = hudBrainCandidates(predicted, history);
+        var ns = [n1,n2,n3], ps = [p1,p2,p3], cs = [c1,c2,c3];
+        for (var i = 0; i < 3; i++) {
+            if (ns[i]) ns[i].textContent = cands[i] ? cands[i].num : '?';
+            if (ps[i]) ps[i].textContent = cands[i] ? cands[i].prob + '%' : '--%';
+            if (cs[i]) cs[i].textContent = cands[i] ? cands[i].color : '--';
         }
     }
+
     function updateAutoBetLog(msg, color = '#64748B') {
         const log = document.getElementById('hudAutoBetLog');
         if (log) {
@@ -3674,8 +3626,7 @@
             if (elColor) elColor.textContent = effectivePred.colorFormatted || effectivePred.color || (isBig ? 'Green' : 'Red');
             if (elConf) elConf.textContent = `${effectivePred.confidence || 95}%`;
             if (elFoot) elFoot.textContent = `⚡ ${effectivePred.strategyName || 'Unified Pattern Master'}: ${effectivePred.logicType || 'Algorithmic Sureshot'}`;
-            updateHudSignals(onScreenHistory);
-            updateHudLocalPrediction(onScreenHistory);
+            updateHudBrain(onScreenHistory);
         } catch (err) {
             if (!isContextValid() || (err && String(err.message).includes('Extension context invalidated'))) {
                 if (countdownInterval) clearInterval(countdownInterval);

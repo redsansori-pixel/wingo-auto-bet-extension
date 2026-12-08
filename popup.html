@@ -169,77 +169,50 @@
             </div>
         </section>
 
-        <!-- 5b. AI SIGNAL ANALYSIS -->
-        <section class="signal-card">
-            <div class="section-title">🔬 AI SIGNAL ANALYSIS</div>
+        <!-- 5b. SMART AI ADAPTIVE BRAIN v1.0 -->
+        <section class="brain-card">
+            <div class="section-title">&#x1F9E0; SMART AI ADAPTIVE BRAIN v1.0</div>
 
-            <!-- Parity Deviation -->
-            <div class="signal-row">
-                <span class="signal-label">PARITY (20R)</span>
-                <div class="signal-bar-wrap">
-                    <div class="signal-bar-even" id="sigBarEven" style="width:50%"></div>
-                    <div class="signal-bar-odd" id="sigBarOdd" style="width:50%"></div>
+            <!-- Active Pattern Detection -->
+            <div class="brain-pattern-row">
+                <span class="brain-label">ACTIVE PATTERN</span>
+                <span class="brain-pattern-name" id="brainPatternName">--</span>
+                <span class="brain-pattern-pos" id="brainPatternPos"></span>
+            </div>
+
+            <!-- Pattern Dots History -->
+            <div class="brain-dots" id="brainDots">&#xB7;&#xB7;&#xB7;</div>
+
+            <!-- Main Prediction Output -->
+            <div class="brain-pred-row">
+                <span class="brain-label">BRAIN SIGNAL</span>
+                <span class="brain-pred-banner" id="brainPredSize">--</span>
+                <span class="brain-pred-conf" id="brainPredConf">--%</span>
+            </div>
+            <div class="brain-reason" id="brainReason">Analyzing pattern formation...</div>
+
+            <!-- AI Serialized Number Rank -->
+            <div class="brain-ranks-title">&#x1F3AF; AI BRAIN &#x2014; SERIALIZED NUMBER RANK</div>
+            <div class="brain-ranks-row">
+                <div class="brain-rank-card brain-rank-1">
+                    <span class="brain-rank-tag">&#x2605; RANK #1</span>
+                    <span class="brain-rank-num ball-muted" id="brainNum1">?</span>
+                    <span class="brain-rank-prob" id="brainProb1">--%</span>
+                    <span class="brain-rank-color" id="brainColor1">--</span>
                 </div>
-                <span class="signal-val" id="sigParityVal">E:-- O:--</span>
-                <span class="signal-flag hidden" id="sigParityFlag"></span>
-            </div>
-
-            <!-- Boundary Transition -->
-            <div class="signal-row">
-                <span class="signal-label">BOUNDARY (5R)</span>
-                <span class="signal-val" id="sigBoundaryVal">None in last 5</span>
-                <span class="signal-flag" id="sigBoundaryFlag"></span>
-            </div>
-
-            <!-- Streak Defense -->
-            <div class="signal-row">
-                <span class="signal-label">STREAK DEFENSE</span>
-                <span class="signal-val" id="sigStreakVal">--</span>
-                <span class="signal-flag" id="sigStreakFlag"></span>
-            </div>
-
-            <!-- Trend Momentum -->
-            <div class="signal-row">
-                <span class="signal-label">MOMENTUM</span>
-                <div class="momentum-bar-bg">
-                    <div class="momentum-bar-fill" id="sigMomentumBar" style="width:20%"></div>
+                <div class="brain-rank-card brain-rank-2">
+                    <span class="brain-rank-tag">RANK #2</span>
+                    <span class="brain-rank-num ball-muted" id="brainNum2">?</span>
+                    <span class="brain-rank-prob" id="brainProb2">--%</span>
+                    <span class="brain-rank-color" id="brainColor2">--</span>
                 </div>
-                <span class="signal-val" id="sigMomentumVal">1&times;</span>
-            </div>
-
-            <!-- PRNG Disclaimer -->
-            <div class="signal-prng">
-                &#x2696;&#xFE0F; Each round is PRNG-independent. Past patterns show trend context only &mdash; per-round probability is 50/50.
-            </div>
-
-        <!-- 5c. PLATFORM ANALYSIS CONFIG -->
-        <section class="config-card">
-            <div class="section-title">&#x2699;&#xFE0F; PLATFORM ANALYSIS CONFIG</div>
-
-            <!-- Mode Selector -->
-            <div class="config-row">
-                <span class="config-label">PREDICTION MODE</span>
-                <div class="mode-btn-group">
-                    <button class="mode-btn mode-btn-active" id="modeBtnContrarian" data-mode="contrarian">Contrarian</button>
-                    <button class="mode-btn" id="modeBtnBalanced" data-mode="balanced">Balanced</button>
-                    <button class="mode-btn" id="modeBtnMomentum" data-mode="momentum">Momentum</button>
+                <div class="brain-rank-card brain-rank-3">
+                    <span class="brain-rank-tag">RANK #3</span>
+                    <span class="brain-rank-num ball-muted" id="brainNum3">?</span>
+                    <span class="brain-rank-prob" id="brainProb3">--%</span>
+                    <span class="brain-rank-color" id="brainColor3">--</span>
                 </div>
             </div>
-
-            <!-- Streak Break Threshold -->
-            <div class="config-row">
-                <span class="config-label">STREAK BREAK AT</span>
-                <input type="range" id="cfgStreakThreshold" min="2" max="6" value="3" class="config-slider">
-                <span class="config-slider-val" id="cfgStreakThresholdVal">3&#xD7;</span>
-            </div>
-
-            <!-- Local Signal Output -->
-            <div class="config-pred-row">
-                <span class="config-label">LOCAL SIGNAL</span>
-                <span class="local-pred-banner" id="localPredBanner">--</span>
-                <span class="local-pred-conf" id="localPredConf">--%</span>
-            </div>
-            <div class="local-pred-reason" id="localPredReason">Waiting for history...</div>
         </section>
         <!-- 6. ANALYTICS & SIMULATOR LEDGER -->
         <section class="analytics-card">

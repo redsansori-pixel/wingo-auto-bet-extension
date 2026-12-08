@@ -1228,3 +1228,137 @@ body {
     padding-left: 2px;
     min-height: 12px;
 }
+
+/* ============================================================
+   SMART AI ADAPTIVE BRAIN v1.0
+   ============================================================ */
+.brain-card {
+    background: linear-gradient(135deg, #0A0F1E 0%, #0D1A2E 100%);
+    border: 1px solid #1E3A5F;
+    border-radius: 10px;
+    padding: 12px 14px 10px;
+    margin-bottom: 8px;
+}
+.brain-pattern-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 6px;
+}
+.brain-label {
+    font-size: 9px;
+    color: #475569;
+    font-weight: 700;
+    letter-spacing: .07em;
+    min-width: 90px;
+}
+.brain-pattern-name {
+    font-size: 13px;
+    font-weight: 900;
+    color: #38BDF8;
+    letter-spacing: .05em;
+}
+.brain-pattern-pos {
+    font-size: 9px;
+    color: #64748B;
+    margin-left: auto;
+}
+.brain-dots {
+    display: flex;
+    gap: 3px;
+    margin-bottom: 8px;
+    flex-wrap: wrap;
+}
+.brain-dot {
+    font-size: 10px;
+    font-weight: 900;
+    padding: 2px 5px;
+    border-radius: 3px;
+    letter-spacing: .02em;
+}
+.brain-dot-big   { background: #3B0E0E; color: #EF4444; border: 1px solid #7F1D1D; }
+.brain-dot-small { background: #0E2D1C; color: #10B981; border: 1px solid #064E3B; }
+.brain-pred-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 4px;
+}
+.brain-pred-banner {
+    font-size: 14px;
+    font-weight: 900;
+    padding: 3px 12px;
+    border-radius: 6px;
+    background: #0F172A;
+    color: #94A3B8;
+    border: 1px solid #334155;
+    letter-spacing: .05em;
+}
+.brain-pred-banner.pred-big   { background: #3B0E0E; color: #EF4444; border-color: #7F1D1D; }
+.brain-pred-banner.pred-small { background: #0E2D1C; color: #10B981; border-color: #064E3B; }
+.brain-pred-conf {
+    font-size: 13px;
+    font-weight: 800;
+    color: #F59E0B;
+}
+.brain-reason {
+    font-size: 9px;
+    color: #475569;
+    margin-bottom: 10px;
+    padding: 4px 8px;
+    background: #060D1A;
+    border-radius: 4px;
+    border-left: 2px solid #38BDF8;
+}
+.brain-ranks-title {
+    font-size: 9px;
+    color: #38BDF8;
+    font-weight: 800;
+    letter-spacing: .08em;
+    margin-bottom: 7px;
+}
+.brain-ranks-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 6px;
+}
+.brain-rank-card {
+    background: #060D1A;
+    border: 1px solid #1E293B;
+    border-radius: 7px;
+    padding: 7px 5px 6px;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+}
+.brain-rank-1 { border-color: #F59E0B; }
+.brain-rank-tag {
+    font-size: 8px;
+    font-weight: 700;
+    color: #64748B;
+    letter-spacing: .05em;
+}
+.brain-rank-1 .brain-rank-tag { color: #F59E0B; }
+.brain-rank-num {
+    font-size: 20px;
+    font-weight: 900;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+}
+.brain-rank-prob {
+    font-size: 11px;
+    font-weight: 800;
+    color: #38BDF8;
+}
+.brain-rank-color {
+    font-size: 8px;
+    color: #64748B;
+    font-weight: 600;
+}
