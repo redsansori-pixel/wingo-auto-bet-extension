@@ -1040,3 +1040,88 @@ body {
     display: none !important;
 }
 
+
+/* ============================================================
+   AI SIGNAL ANALYSIS
+   ============================================================ */
+.signal-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border-subtle);
+    border-radius: 10px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+.signal-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 10px;
+}
+.signal-label {
+    color: var(--text-muted);
+    font-weight: 700;
+    font-size: 9px;
+    letter-spacing: 0.4px;
+    min-width: 90px;
+    flex-shrink: 0;
+}
+.signal-bar-wrap {
+    display: flex;
+    flex: 1;
+    height: 6px;
+    border-radius: 3px;
+    overflow: hidden;
+    background: #0F172A;
+}
+.signal-bar-even { background: #EF4444; height: 100%; transition: width 0.4s; }
+.signal-bar-odd  { background: #10B981; height: 100%; transition: width 0.4s; }
+.signal-val {
+    color: var(--text-secondary);
+    font-size: 10px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+.signal-flag {
+    font-size: 9px;
+    font-weight: 800;
+    padding: 1px 5px;
+    border-radius: 3px;
+    white-space: nowrap;
+}
+.signal-flag.flag-warn {
+    color: #F59E0B;
+    background: rgba(245,158,11,0.15);
+    border: 1px solid rgba(245,158,11,0.3);
+}
+.signal-flag.flag-danger {
+    color: #EF4444;
+    background: rgba(239,68,68,0.15);
+    border: 1px solid rgba(239,68,68,0.3);
+}
+.signal-flag.flag-violet {
+    color: #9333EA;
+    background: rgba(147,51,234,0.15);
+    border: 1px solid rgba(147,51,234,0.3);
+}
+.momentum-bar-bg {
+    flex: 1;
+    height: 6px;
+    border-radius: 3px;
+    background: #0F172A;
+    overflow: hidden;
+}
+.momentum-bar-fill {
+    height: 100%;
+    background: linear-gradient(90deg, #10B981, #F59E0B, #EF4444);
+    transition: width 0.4s;
+}
+.signal-prng {
+    font-size: 9px;
+    color: var(--text-muted);
+    line-height: 1.4;
+    padding: 5px 0 2px;
+    border-top: 1px solid var(--border-subtle);
+    margin-top: 2px;
+}

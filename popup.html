@@ -169,6 +169,50 @@
             </div>
         </section>
 
+        <!-- 5b. AI SIGNAL ANALYSIS -->
+        <section class="signal-card">
+            <div class="section-title">🔬 AI SIGNAL ANALYSIS</div>
+
+            <!-- Parity Deviation -->
+            <div class="signal-row">
+                <span class="signal-label">PARITY (20R)</span>
+                <div class="signal-bar-wrap">
+                    <div class="signal-bar-even" id="sigBarEven" style="width:50%"></div>
+                    <div class="signal-bar-odd" id="sigBarOdd" style="width:50%"></div>
+                </div>
+                <span class="signal-val" id="sigParityVal">E:-- O:--</span>
+                <span class="signal-flag hidden" id="sigParityFlag"></span>
+            </div>
+
+            <!-- Boundary Transition -->
+            <div class="signal-row">
+                <span class="signal-label">BOUNDARY (5R)</span>
+                <span class="signal-val" id="sigBoundaryVal">None in last 5</span>
+                <span class="signal-flag" id="sigBoundaryFlag"></span>
+            </div>
+
+            <!-- Streak Defense -->
+            <div class="signal-row">
+                <span class="signal-label">STREAK DEFENSE</span>
+                <span class="signal-val" id="sigStreakVal">--</span>
+                <span class="signal-flag" id="sigStreakFlag"></span>
+            </div>
+
+            <!-- Trend Momentum -->
+            <div class="signal-row">
+                <span class="signal-label">MOMENTUM</span>
+                <div class="momentum-bar-bg">
+                    <div class="momentum-bar-fill" id="sigMomentumBar" style="width:20%"></div>
+                </div>
+                <span class="signal-val" id="sigMomentumVal">1&times;</span>
+            </div>
+
+            <!-- PRNG Disclaimer -->
+            <div class="signal-prng">
+                &#x2696;&#xFE0F; Each round is PRNG-independent. Past patterns show trend context only &mdash; per-round probability is 50/50.
+            </div>
+        </section>
+
         <!-- 6. ANALYTICS & SIMULATOR LEDGER -->
         <section class="analytics-card">
             <div class="analytics-header">

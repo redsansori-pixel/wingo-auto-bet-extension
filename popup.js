@@ -141,7 +141,7 @@ document.addEventListener('DOMContentLoaded', () =>
         }
         else streak9.ballLastSettled.textContent = '?', streak9.ballLastSettled.className = 'ball ball-sm ball-muted',
           streak9.txtLastSettledSize.textContent = '---', streak9.txtLastSettledPeriod.textContent = 'ID: --------';
-        streak13(val.currentPrediction), streak14(val.stats), streak15(streak12), streak16();
+        streak13(val.currentPrediction), streak14(val.stats), renderSignals(computeSignals(streak12)), streak15(streak12), streak16();
       }
 
       function streak13(record)
@@ -260,6 +260,102 @@ document.addEventListener('DOMContentLoaded', () =>
             .toFixed(2)), streak9.txtNetProfit.className = streak28 >= 0 ? 'stat-number text-green' :
           'stat-number text-red';
       }
+
+      function computeSignals(history) {
+          if (!Array.isArray(history) || history.length === 0) {
+              return { sampleSize: 0, evenCount: 0, oddCount: 0, evenPct: 50, oddPct: 50,
+                       parityFlag: false, parityLabel: 'NO DATA',
+                       boundaryHits: [], boundaryFlag: false, lastBoundary: null,
+                       streak: 0, streakSide: null, streakDefense: false,
+                       momentum: 0, momentumPct: 0 };
+          }
+          const w20 = history.slice(0, 20);
+          const evenCount = w20.filter(r => r.number !== null && r.number !== undefined && Number(r.number) % 2 === 0).length;
+          const oddCount = w20.length - evenCount;
+          const evenPct = w20.length > 0 ? Math.round(evenCount / w20.length * 100) : 50;
+          const oddPct = 100 - evenPct;
+          const parityFlag = w20.length >= 10 && (evenPct < 35 || oddPct < 35);
+          const parityLabel = !parityFlag ? 'BALANCED' : (evenPct <= oddPct ? 'ODD DOMINANT' : 'EVEN DOMINANT');
+          const w5 = history.slice(0, 5);
+          const boundaryHits = w5.filter(r => Number(r.number) === 0 || Number(r.number) === 5);
+          const boundaryFlag = boundaryHits.length > 0;
+          const lastBoundary = boundaryFlag ? boundaryHits[0] : null;
+          let streak = 0;
+          const streakSide = (history.length > 0 && history[0].size) ? history[0].size : null;
+          if (streakSide) {
+              for (let i = 0; i < history.length; i++) {
+                  if (history[i].size === streakSide) streak++;
+                  else break;
+              }
+          }
+          const streakDefense = streak >= 5;
+          const momentum = Math.min(5, Math.max(1, streak));
+          const momentumPct = Math.min(100, momentum * 20);
+          return { sampleSize: w20.length, evenCount, oddCount, evenPct, oddPct,
+                   parityFlag, parityLabel,
+                   boundaryHits, boundaryFlag, lastBoundary,
+                   streak, streakSide, streakDefense,
+                   momentum, momentumPct };
+      }
+
+      function renderSignals(sig) {
+          const barEven    = document.getElementById('sigBarEven');
+          const barOdd     = document.getElementById('sigBarOdd');
+          const valParity  = document.getElementById('sigParityVal');
+          const flagParity = document.getElementById('sigParityFlag');
+          if (barEven) barEven.style.width = sig.evenPct + '%';
+          if (barOdd)  barOdd.style.width  = sig.oddPct  + '%';
+          if (valParity) valParity.textContent = 'E:' + sig.evenCount + '/' + sig.sampleSize +
+                                                 ' O:' + sig.oddCount + '/' + sig.sampleSize;
+          if (flagParity) {
+              if (sig.parityFlag) {
+                  flagParity.textContent = '\u26A0\uFE0F ' + sig.parityLabel;
+                  flagParity.className = 'signal-flag flag-warn';
+                  flagParity.classList.remove('hidden');
+              } else if (sig.sampleSize >= 10) {
+                  flagParity.textContent = '\u2713 BALANCED';
+                  flagParity.className = 'signal-flag';
+                  flagParity.classList.remove('hidden');
+              } else {
+                  flagParity.classList.add('hidden');
+              }
+          }
+          const valBoundary  = document.getElementById('sigBoundaryVal');
+          const flagBoundary = document.getElementById('sigBoundaryFlag');
+          if (valBoundary) {
+              if (sig.boundaryFlag && sig.lastBoundary) {
+                  valBoundary.textContent = '\uD83D\uDFE3 Digit ' + sig.lastBoundary.number +
+                                            ' @ ...' + String(sig.lastBoundary.period).slice(-6);
+                  valBoundary.style.color = '#9333EA';
+              } else {
+                  valBoundary.textContent = 'None in last 5';
+                  valBoundary.style.color = '';
+              }
+          }
+          if (flagBoundary) {
+              flagBoundary.textContent = sig.boundaryFlag ? '\u26A0\uFE0F REVERSAL SIGNAL' : '';
+              flagBoundary.className = sig.boundaryFlag ? 'signal-flag flag-violet' : 'signal-flag';
+          }
+          const valStreak  = document.getElementById('sigStreakVal');
+          const flagStreak = document.getElementById('sigStreakFlag');
+          if (valStreak) valStreak.textContent = sig.streakSide
+              ? sig.streakSide + ' \xD7' + sig.streak : '--';
+          if (flagStreak) {
+              if (sig.streakDefense) {
+                  flagStreak.textContent = '\u26D4 ' + sig.streak + '+ RUN \u2014 Do not fade';
+                  flagStreak.className = 'signal-flag flag-danger';
+              } else {
+                  flagStreak.textContent = '';
+                  flagStreak.className = 'signal-flag';
+              }
+          }
+          const barMom = document.getElementById('sigMomentumBar');
+          const valMom = document.getElementById('sigMomentumVal');
+          if (barMom) barMom.style.width = sig.momentumPct + '%';
+          if (valMom) valMom.textContent = sig.momentum + '\xD7' + (sig.momentum >= 5 ? ' MAX' : '');
+      }
+
+
 
       function streak30(streak31)
       {

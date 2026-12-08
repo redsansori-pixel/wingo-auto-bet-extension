@@ -727,6 +727,33 @@
                 <div class="hud-strategy-footnote" id="hudStrategyFootnote">
                     🧠 Smart AI Adaptive Brain v2.0: Calibrating live consensus...
                 </div>
+                <!-- AI Signal Strip -->
+                <div id="hudSignalStrip" style="background:#0A0F1E;border:1px solid #1E293B;border-radius:6px;padding:5px 8px;margin-bottom:4px;font-size:10px;">
+                    <div style="display:flex;align-items:center;gap:6px;margin-bottom:3px;">
+                        <span style="color:#475569;font-size:9px;font-weight:700;min-width:32px;">PAR</span>
+                        <div style="flex:1;height:5px;border-radius:2px;overflow:hidden;background:#0F172A;display:flex;">
+                            <div id="hudSigEvenBar" style="width:50%;background:#EF4444;height:100%;transition:width 0.4s;"></div>
+                            <div id="hudSigOddBar" style="width:50%;background:#10B981;height:100%;transition:width 0.4s;"></div>
+                        </div>
+                        <span id="hudSigParityVal" style="color:#94A3B8;font-size:9px;min-width:52px;text-align:right;">E:-- O:--</span>
+                        <span id="hudSigParityFlag" style="font-size:9px;color:#F59E0B;font-weight:800;min-width:30px;"></span>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:8px;margin-bottom:3px;">
+                        <span style="color:#475569;font-size:9px;font-weight:700;min-width:32px;">BNDRY</span>
+                        <span id="hudSigBoundaryVal" style="color:#94A3B8;flex:1;font-size:9px;">None</span>
+                        <span style="color:#475569;font-size:9px;font-weight:700;">STREAK</span>
+                        <span id="hudSigStreakVal" style="color:#94A3B8;font-size:9px;">--</span>
+                        <span id="hudSigStreakFlag" style="font-size:9px;font-weight:800;color:#EF4444;"></span>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:6px;margin-bottom:3px;">
+                        <span style="color:#475569;font-size:9px;font-weight:700;min-width:32px;">MOM</span>
+                        <div style="flex:1;height:5px;border-radius:2px;overflow:hidden;background:#0F172A;">
+                            <div id="hudSigMomBar" style="width:20%;height:100%;background:linear-gradient(90deg,#10B981,#F59E0B,#EF4444);transition:width 0.4s;"></div>
+                        </div>
+                        <span id="hudSigMomVal" style="color:#94A3B8;font-size:9px;min-width:30px;text-align:right;">1&times;</span>
+                    </div>
+                    <div style="font-size:8px;color:#334155;text-align:center;padding-top:2px;">PRNG Independent &middot; Each round is 50/50</div>
+                </div>
                 <!-- Auto-Bet Control Panel -->
                 <div class="hud-autobet-section">
                     <div class="hud-autobet-header">
@@ -1755,6 +1782,73 @@
         colorEl.textContent = color;
         colorEl.style.color = color.toLowerCase().includes('green') ? '#34D399'
             : color.toLowerCase().includes('red') ? '#F87171' : '#A78BFA';
+    }
+
+
+    function computeSignals(history) {
+        if (!Array.isArray(history) || history.length === 0) {
+            return { sampleSize: 0, evenCount: 0, oddCount: 0, evenPct: 50, oddPct: 50,
+                     parityFlag: false, parityLabel: 'NO DATA',
+                     boundaryHits: [], boundaryFlag: false, lastBoundary: null,
+                     streak: 0, streakSide: null, streakDefense: false,
+                     momentum: 0, momentumPct: 0 };
+        }
+        const w20 = history.slice(0, 20);
+        const evenCount = w20.filter(r => r.number !== null && r.number !== undefined && Number(r.number) % 2 === 0).length;
+        const oddCount = w20.length - evenCount;
+        const evenPct = w20.length > 0 ? Math.round(evenCount / w20.length * 100) : 50;
+        const oddPct = 100 - evenPct;
+        const parityFlag = w20.length >= 10 && (evenPct < 35 || oddPct < 35);
+        const parityLabel = !parityFlag ? 'BALANCED' : (evenPct <= oddPct ? 'ODD DOMINANT' : 'EVEN DOMINANT');
+        const w5 = history.slice(0, 5);
+        const boundaryHits = w5.filter(r => Number(r.number) === 0 || Number(r.number) === 5);
+        const boundaryFlag = boundaryHits.length > 0;
+        const lastBoundary = boundaryFlag ? boundaryHits[0] : null;
+        let streak = 0;
+        const streakSide = (history.length > 0 && history[0].size) ? history[0].size : null;
+        if (streakSide) {
+            for (let i = 0; i < history.length; i++) {
+                if (history[i].size === streakSide) streak++;
+                else break;
+            }
+        }
+        const streakDefense = streak >= 5;
+        const momentum = Math.min(5, Math.max(1, streak));
+        const momentumPct = Math.min(100, momentum * 20);
+        return { sampleSize: w20.length, evenCount, oddCount, evenPct, oddPct,
+                 parityFlag, parityLabel,
+                 boundaryHits, boundaryFlag, lastBoundary,
+                 streak, streakSide, streakDefense,
+                 momentum, momentumPct };
+    }
+
+    function updateHudSignals(history) {
+        const sig = computeSignals(history);
+        const evenBar    = document.getElementById('hudSigEvenBar');
+        if (!evenBar) return;
+        const oddBar     = document.getElementById('hudSigOddBar');
+        const parityVal  = document.getElementById('hudSigParityVal');
+        const parityFlag = document.getElementById('hudSigParityFlag');
+        const boundaryVal = document.getElementById('hudSigBoundaryVal');
+        const streakVal  = document.getElementById('hudSigStreakVal');
+        const streakFlag = document.getElementById('hudSigStreakFlag');
+        const momBar     = document.getElementById('hudSigMomBar');
+        const momVal     = document.getElementById('hudSigMomVal');
+        evenBar.style.width = sig.evenPct + '%';
+        if (oddBar) oddBar.style.width = sig.oddPct + '%';
+        if (parityVal) parityVal.textContent = 'E:' + sig.evenCount + ' O:' + sig.oddCount;
+        if (parityFlag) parityFlag.textContent = sig.parityFlag ? '\u26A0\uFE0F ' + sig.parityLabel : '';
+        if (boundaryVal) {
+            boundaryVal.textContent = (sig.boundaryFlag && sig.lastBoundary)
+                ? '\uD83D\uDFE3 Digit ' + sig.lastBoundary.number : 'None';
+            boundaryVal.style.color = sig.boundaryFlag ? '#9333EA' : '#94A3B8';
+        }
+        if (streakVal) streakVal.textContent = sig.streakSide
+            ? sig.streakSide + ' \xD7' + sig.streak : '--';
+        if (streakFlag) streakFlag.textContent = sig.streakDefense
+            ? '\u26D4 ' + sig.streak + '+' : '';
+        if (momBar) momBar.style.width = sig.momentumPct + '%';
+        if (momVal) momVal.textContent = sig.momentum + '\xD7' + (sig.momentum >= 5 ? ' MAX' : '');
     }
 
     function updateAutoBetLog(msg, color = '#64748B') {
@@ -3480,6 +3574,7 @@
             if (elColor) elColor.textContent = effectivePred.colorFormatted || effectivePred.color || (isBig ? 'Green' : 'Red');
             if (elConf) elConf.textContent = `${effectivePred.confidence || 95}%`;
             if (elFoot) elFoot.textContent = `⚡ ${effectivePred.strategyName || 'Unified Pattern Master'}: ${effectivePred.logicType || 'Algorithmic Sureshot'}`;
+            updateHudSignals(onScreenHistory);
         } catch (err) {
             if (!isContextValid() || (err && String(err.message).includes('Extension context invalidated'))) {
                 if (countdownInterval) clearInterval(countdownInterval);
