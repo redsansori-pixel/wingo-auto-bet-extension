@@ -1,4 +1,4 @@
-﻿import './engine.js';
+import './engine.js';
 const Engine = self.WingoEngine,
   DURATIONS = {
     '30s':
@@ -262,7 +262,7 @@ function evaluateSettledPrediction(record, duration3)
       .toLocaleTimeString()
   };
   state.evaluationLog.unshift(obj);
-  if (state.evaluationLog.length > 30) state.evaluationLog.pop();
+  if (state.evaluationLog.length > 100) state.evaluationLog.pop();
   console.log('[WinGo Background] 📊 Period '.concat(record.period, ' Evaluated: ')
     .concat(isWin ? '✅ WIN' : '❌ LOSE', ' | Streak: ')
     .concat(state.stats.currentStreak));
@@ -346,8 +346,7 @@ chrome.runtime.onConnect.addListener(port =>
     'state':
     {
       ...state,
-      'activeHistory': (state.histories[state.activeDuration] || [])
-        .slice(0, 20),
+      'activeHistory': (state.histories[state.activeDuration] || []).slice(0, 100),
       'durations': DURATIONS
     }
   }), true;
@@ -379,7 +378,7 @@ chrome.runtime.onConnect.addListener(port =>
         item2 && item2.period && !seen2.has(item2.period) && (seen2.add(item2.period), deduped2.push(item2));
       }
       deduped2.sort((a2, record3) => record3.period.localeCompare(a2.period)), state.histories[activeDuration2] =
-        deduped2.slice(0, 50), state.histories[activeDuration2][0] && (state.latestPeriods[activeDuration2] = state
+        deduped2.slice(0, 100), state.histories[activeDuration2][0] && (state.latestPeriods[activeDuration2] = state
           .histories[activeDuration2][0].period), hasNewData = true;
     }
     if (pagePeriod && (!state.currentPrediction || state.currentPrediction.period !== pagePeriod || hasNewData))

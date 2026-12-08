@@ -727,25 +727,13 @@
                 <div class="hud-strategy-footnote" id="hudStrategyFootnote">
                     🧠 Smart AI Adaptive Brain v2.0: Calibrating live consensus...
                 </div>
-
-                
-                <!-- Live Last Result -->
-                <div id="hudLiveResult" style="display:flex;align-items:center;justify-content:space-between;background:#0F172A;border:1px solid #1E3A5F;border-radius:6px;padding:5px 10px;margin-bottom:4px;font-size:11px;">
-                    <span style="color:#64748B;font-size:10px;font-weight:700;letter-spacing:1px;">LAST RESULT</span>
-                    <span id="hudLastNum" style="font-weight:900;font-size:15px;color:#94A3B8;">-</span>
-                    <span id="hudLastSize" style="font-weight:700;color:#94A3B8;">---</span>
-                    <span id="hudLastColor" style="font-weight:700;color:#94A3B8;">---</span>
-                </div><!-- Auto-Bet Control Panel -->
+                <!-- Auto-Bet Control Panel -->
                 <div class="hud-autobet-section">
                     <div class="hud-autobet-header">
                         <span class="hud-autobet-title">⚡ AUTO-BET ON SCREEN</span>
                         <div style="display: flex; align-items: center; gap: 6px;">
                             <span class="hud-autobet-level-badge hud-autobet-level-l1" id="hudAutoBetLevelBadge" title="Click to Reset to Level 1" style="cursor: pointer;">LVL 1 (1x)</span>
                             <span class="hud-autobet-status" id="hudAutoBetStatus">IDLE</span>
-                        </div>
-                        <div id="hudPatternLockBar" style="display:flex;align-items:center;gap:5px;padding:2px 6px;border-radius:4px;background:#1E293B;border:1px solid #334155;margin-top:3px;font-size:10px;">
-                            <span id="hudPatternLockIcon" style="font-size:12px;">🔒</span>
-                            <span id="hudPatternLockMsg" style="color:#F59E0B;font-weight:700;">Waiting for pattern…</span>
                         </div>
                     </div>
                     <div class="hud-autobet-controls">
@@ -1718,7 +1706,6 @@
             }
         }
         // Update pattern lock bar
-        updatePatternLockUI(currentPrediction);
     }
 
     function updatePatternLockUI(pred) {
@@ -3062,13 +3049,11 @@
             const predConf = Number(currentPrediction.confidence) || 0;
             if (currentPrediction.isLocked || predConf < PATTERN_LOCK_MIN_CONFIDENCE) {
                 patternLockConsecutiveHigh = 0;
-                updatePatternLockUI(currentPrediction);
                 updateAutoBetLog('Lock: conf ' + predConf + '% < ' + PATTERN_LOCK_MIN_CONFIDENCE + '% — holding', '#F59E0B');
                 console.log('[WinGo AutoBet] Pattern Lock: conf=' + predConf);
                 return;
             }
             patternLockConsecutiveHigh = Math.min(patternLockConsecutiveHigh + 1, 10);
-            updatePatternLockUI(currentPrediction);
 
             // 🛡️ SAFE MODE RISK-FILTER:
             // If in Safe Mode after Level 3 loss, do NOT place real bet until:

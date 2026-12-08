@@ -283,7 +283,7 @@ document.addEventListener('DOMContentLoaded', () =>
         const streak32 = val.evaluationLog || [],
           map2 = new Map();
         streak32.forEach(record2 => map2.set(record2.period, record2));
-        const sliced = rawArr.slice(0, 15)
+        const sliced = rawArr.slice(0, 100)
           .map(record3 =>
             {
               let str = '<span class="outcome-tag outcome-pending">-</span>';
