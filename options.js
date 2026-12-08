@@ -1,5 +1,24 @@
 document.addEventListener('DOMContentLoaded', () =>
 {
+const stake2 = {
+    navItems: document.querySelectorAll('.nav-item'),
+    optDefaultDuration: document.getElementById('optDefaultDuration'),
+    optDefaultStrategy: document.getElementById('optDefaultStrategy'),
+    optPollingRate: document.getElementById('optPollingRate'),
+    optCustomApi: document.getElementById('optCustomApi'),
+    optDragonLock: document.getElementById('optDragonLock'),
+    optLevel3Switch: document.getElementById('optLevel3Switch'),
+    optAutoShowHud: document.getElementById('optAutoShowHud'),
+    optHudOpacity: document.getElementById('optHudOpacity'),
+    optCutoffSound: document.getElementById('optCutoffSound'),
+    optInitialBalance: document.getElementById('optInitialBalance'),
+    optBaseStake: document.getElementById('optBaseStake'),
+    optMartingale: document.getElementById('optMartingale'),
+    btnSaveSettings: document.getElementById('btnSaveSettings'),
+    btnResetSimulation: document.getElementById('btnResetSimulation'),
+    saveFeedback: document.getElementById('saveFeedback')
+  };
+
 chrome.storage.local.get(['activeDuration', 'activeStrategy', 'pollingRate', 'customApiUrl', 'dragonLockEnabled',
   'level3SwitchEnabled', 'autoShowHud', 'hudOpacity', 'cutoffSound', 'stats'
 ], stake =>
@@ -22,8 +41,18 @@ chrome.storage.local.get(['activeDuration', 'activeStrategy', 'pollingRate', 'cu
   }
 }), stake2.btnSaveSettings.addEventListener('click', () =>
 {
-  chrome.storage.local.get(.stats, stake3 =>
+  chrome.storage.local.get(['stats'], stake3 =>
   {
+    const stake4 = stake3.stats || {};
+    const stake5 = {
+      activeDuration: stake2.optDefaultDuration ? stake2.optDefaultDuration.value : '1m',
+      activeStrategy: stake2.optDefaultStrategy ? stake2.optDefaultStrategy.value : 'AUTO',
+      pollingRate: stake2.optPollingRate ? stake2.optPollingRate.value : '3000',
+      dragonLockEnabled: stake2.optDragonLock ? stake2.optDragonLock.checked : true,
+      level3SwitchEnabled: stake2.optLevel3Switch ? stake2.optLevel3Switch.checked : true,
+      autoShowHud: stake2.optAutoShowHud ? stake2.optAutoShowHud.checked : true,
+      hudOpacity: stake2.optHudOpacity ? stake2.optHudOpacity.value : '0.95'
+    };
     stake4.initialBalance = parseFloat(stake2.optInitialBalance.value) || 1000, stake4.baseStake =
       parseFloat(stake2.optBaseStake.value) || 10, stake4.martingaleMultiplier = parseInt(stake2
         .optMartingale.value, 10) || 2, stake5.stats = stake4, chrome.storage.local.set(stake5, () =>
@@ -62,4 +91,4 @@ chrome.storage.local.get(['activeDuration', 'activeStrategy', 'pollingRate', 'cu
     stake2.navItems.forEach(stake9 => stake9.classList.remove('active')), stake7.classList.add('active');
   });
 });
-}));
+});
