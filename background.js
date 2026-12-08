@@ -1,4 +1,4 @@
-import './engine.js';
+﻿import './engine.js';
 const Engine = self.WingoEngine,
   DURATIONS = {
     '30s':
@@ -319,7 +319,7 @@ chrome.runtime.onConnect.addListener(port =>
         port.postMessage(
         {
           'action': 'PULSE_TICK',
-          'targetPeriod': state.currentPrediction?..period || null,
+          'targetPeriod': state.currentPrediction?.period || null,
           'prediction': state.currentPrediction || null,
           'duration': state.activeDuration
         });
@@ -353,8 +353,8 @@ chrome.runtime.onConnect.addListener(port =>
   }), true;
   if (msgAction === 'DOM_PERIOD_SYNC')
   {
-    const pagePeriod = payload?..pagePeriod,
-      history = payload?..history,
+    const pagePeriod = payload?.pagePeriod,
+      history = payload?.history,
       activeDuration2 = state.activeDuration,
       durationCode = DURATION_CODES[activeDuration2] || '10001';
     if (pagePeriod && !String(pagePeriod)
@@ -387,6 +387,8 @@ chrome.runtime.onConnect.addListener(port =>
           ', Settled History: ')
         .concat(state.histories[activeDuration2].length, ' items')), ((async () =>
       {
+        const histories = state.histories[activeDuration2] || [],
+          lossStreak = state.lossStreaks[activeDuration2] || 0;
         state.currentPrediction = await Engine.generatePrediction(pagePeriod, histories, state
           .activeStrategy, lossStreak,
           {
@@ -410,7 +412,7 @@ chrome.runtime.onConnect.addListener(port =>
   }
   if (msgAction === 'SET_DURATION')
   {
-    const duration = payload?..duration;
+    const duration = payload?.duration;
     if (DURATIONS[duration]) return state.activeDuration = duration, state.currentPrediction = null,
       ensureLiveRoundSync(), syncStateToStorage(), sendFn(
       {
@@ -426,9 +428,11 @@ chrome.runtime.onConnect.addListener(port =>
   }
   if (msgAction === 'SET_STRATEGY')
   {
-    const strategy = payload?..strategy;
+    const strategy = payload?.strategy;
     if (strategy) return state.activeStrategy = strategy, ((async () =>
     {
+      const targetPeriod = Engine.getLiveTargetPeriod(state.activeDuration, state.latestPeriods[state.activeDuration]),
+        histories2 = state.histories[state.activeDuration] || [];
       if (targetPeriod && histories2.length > 0)
       {
         const lossStreaks4 = state.lossStreaks[state.activeDuration] || 0;
@@ -451,7 +455,7 @@ chrome.runtime.onConnect.addListener(port =>
       'error': 'Invalid strategy'
     }), true;
   }
-  if (msgAction === 'TOGGLE_FLOATING_HUD') return state.floatingHudVisible = payload?..visible !== undefined ?
+  if (msgAction === 'TOGGLE_FLOATING_HUD') return state.floatingHudVisible = payload?.visible !== undefined ?
     payload.visible : !state.floatingHudVisible, syncStateToStorage(), broadcastUpdate('HUD_VISIBILITY_CHANGED',
     {
       'visible': state.floatingHudVisible
@@ -484,7 +488,7 @@ chrome.runtime.onConnect.addListener(port =>
     'history': (state.histories[state.activeDuration] || [])
       .slice(0, 10)
   }), true;
-  returnfalse;
+  return false;
 }), chrome.alarms.onAlarm.addListener(port2 =>
 {
   port2.name === 'wingo_poll_alarm' && ensureLiveRoundSync();
@@ -494,7 +498,7 @@ chrome.runtime.onConnect.addListener(port =>
   ensureLiveRoundSync();
   const obj2 = {
     'action': 'PULSE_TICK',
-    'targetPeriod': state.currentPrediction?..period || null,
+    'targetPeriod': state.currentPrediction?.period || null,
     'prediction': state.currentPrediction || null,
     'duration': state.activeDuration
   };

@@ -1,5 +1,6 @@
-function(globalObj, factory)
+﻿(function(globalObj, factory)
 {
+  var WingoEngine = factory();
   typeof define === 'function' && define.amd && define([], function()
   {
     return WingoEngine;
@@ -67,7 +68,9 @@ function(globalObj, factory)
     {
       let str2 = '';
       const string3 = String(duration || '1m')
-        .toLowerCase();
+        .toLowerCase(),
+        datePrefix = String(now.getFullYear()) + String(now.getMonth() + 1).padStart(2, '0') + String(now.getDate()).padStart(2, '0'),
+        totalSeconds = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
       if (string3 === '30s' || string3 === '30')
       {
         const floorVal = Math.floor(totalSeconds / 30) + 1;
@@ -239,10 +242,10 @@ function(globalObj, factory)
       if (typeof window !== 'undefined')
       {
         const __WINGO_SEC_AUTH__ = window.__WINGO_SEC_AUTH__,
-          fingerprint4 = (__WINGO_SEC_AUTH__?..key || localStorage.getItem('wingo_access_key') || localStorage
+          fingerprint4 = (__WINGO_SEC_AUTH__?.key || localStorage.getItem('wingo_access_key') || localStorage
             .getItem('vip_access_key') || '')
           .trim(),
-          fingerprint5 = (__WINGO_SEC_AUTH__?..fingerprint || localStorage.getItem('wingo_device_fingerprint') ||
+          fingerprint5 = (__WINGO_SEC_AUTH__?.fingerprint || localStorage.getItem('wingo_device_fingerprint') ||
             localStorage.getItem('device_fingerprint') || '')
           .trim();
         if (fingerprint4) return {
@@ -274,16 +277,16 @@ function(globalObj, factory)
     {
       if (typeof window !== 'undefined')
       {
-        const fingerprint = (window.__WINGO_SEC_AUTH__?..fingerprint || localStorage.getItem(
+        const fingerprint = (window.__WINGO_SEC_AUTH__?.fingerprint || localStorage.getItem(
             'wingo_device_fingerprint') || localStorage.getItem('device_fingerprint') || '')
           .trim();
         if (fingerprint && fingerprint.length >= 16) return fingerprint;
       }
       if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) return new Promise(arr =>
       {
-        chrome.storage.local.get(.device_fingerprint, async arr2 =>
+        chrome.storage.local.get(['device_fingerprint'], async arr2 =>
         {
-          if (arr2?..device_fingerprint && arr2.device_fingerprint.length >= 16) return arr(arr2
+          if (arr2?.device_fingerprint && arr2.device_fingerprint.length >= 16) return arr(arr2
             .device_fingerprint);
           try
           {
@@ -316,7 +319,7 @@ function(globalObj, factory)
       });
       if (typeof window !== 'undefined')
       {
-        const fingerprint2 = (window.__WINGO_SEC_AUTH__?..fingerprint || localStorage.getItem(
+        const fingerprint2 = (window.__WINGO_SEC_AUTH__?.fingerprint || localStorage.getItem(
             'wingo_device_fingerprint') || '')
           .trim();
         if (fingerprint2) return fingerprint2;
