@@ -1125,3 +1125,106 @@ body {
     border-top: 1px solid var(--border-subtle);
     margin-top: 2px;
 }
+
+/* ===== PLATFORM ANALYSIS CONFIG CARD ===== */
+.config-card {
+    background: linear-gradient(135deg, #0A0F1E 0%, #0D1529 100%);
+    border: 1px solid #1E293B;
+    border-radius: 10px;
+    padding: 12px 14px;
+    margin-bottom: 10px;
+}
+.config-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 9px;
+    flex-wrap: wrap;
+}
+.config-label {
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: .08em;
+    color: #64748B;
+    min-width: 90px;
+    flex-shrink: 0;
+}
+.mode-btn-group {
+    display: flex;
+    gap: 4px;
+    flex: 1;
+}
+.mode-btn {
+    flex: 1;
+    padding: 4px 6px;
+    font-size: 10px;
+    font-weight: 600;
+    border: 1px solid #334155;
+    border-radius: 5px;
+    background: #0F172A;
+    color: #64748B;
+    cursor: pointer;
+    transition: all .2s;
+}
+.mode-btn:hover { border-color: #475569; color: #94A3B8; }
+.mode-btn.mode-btn-active {
+    background: #1E293B;
+    border-color: #38BDF8;
+    color: #38BDF8;
+    box-shadow: 0 0 6px rgba(56,189,248,.25);
+}
+.config-slider {
+    flex: 1;
+    accent-color: #38BDF8;
+    cursor: pointer;
+    height: 4px;
+}
+.config-slider-val {
+    font-size: 11px;
+    font-weight: 700;
+    color: #38BDF8;
+    min-width: 26px;
+    text-align: right;
+}
+.config-pred-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 4px;
+    padding-top: 8px;
+    border-top: 1px solid #1E293B;
+}
+.local-pred-banner {
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: .06em;
+    padding: 3px 10px;
+    border-radius: 5px;
+    background: #0F172A;
+    color: #94A3B8;
+    border: 1px solid #334155;
+    transition: all .3s;
+}
+.local-pred-banner.pred-big {
+    background: rgba(239,68,68,.15);
+    border-color: #EF4444;
+    color: #EF4444;
+}
+.local-pred-banner.pred-small {
+    background: rgba(16,185,129,.15);
+    border-color: #10B981;
+    color: #10B981;
+}
+.local-pred-conf {
+    font-size: 12px;
+    font-weight: 700;
+    color: #F59E0B;
+    min-width: 36px;
+}
+.local-pred-reason {
+    font-size: 9px;
+    color: #475569;
+    margin-top: 4px;
+    padding-left: 2px;
+    min-height: 12px;
+}

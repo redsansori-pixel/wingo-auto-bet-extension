@@ -211,8 +211,36 @@
             <div class="signal-prng">
                 &#x2696;&#xFE0F; Each round is PRNG-independent. Past patterns show trend context only &mdash; per-round probability is 50/50.
             </div>
-        </section>
 
+        <!-- 5c. PLATFORM ANALYSIS CONFIG -->
+        <section class="config-card">
+            <div class="section-title">&#x2699;&#xFE0F; PLATFORM ANALYSIS CONFIG</div>
+
+            <!-- Mode Selector -->
+            <div class="config-row">
+                <span class="config-label">PREDICTION MODE</span>
+                <div class="mode-btn-group">
+                    <button class="mode-btn mode-btn-active" id="modeBtnContrarian" data-mode="contrarian">Contrarian</button>
+                    <button class="mode-btn" id="modeBtnBalanced" data-mode="balanced">Balanced</button>
+                    <button class="mode-btn" id="modeBtnMomentum" data-mode="momentum">Momentum</button>
+                </div>
+            </div>
+
+            <!-- Streak Break Threshold -->
+            <div class="config-row">
+                <span class="config-label">STREAK BREAK AT</span>
+                <input type="range" id="cfgStreakThreshold" min="2" max="6" value="3" class="config-slider">
+                <span class="config-slider-val" id="cfgStreakThresholdVal">3&#xD7;</span>
+            </div>
+
+            <!-- Local Signal Output -->
+            <div class="config-pred-row">
+                <span class="config-label">LOCAL SIGNAL</span>
+                <span class="local-pred-banner" id="localPredBanner">--</span>
+                <span class="local-pred-conf" id="localPredConf">--%</span>
+            </div>
+            <div class="local-pred-reason" id="localPredReason">Waiting for history...</div>
+        </section>
         <!-- 6. ANALYTICS & SIMULATOR LEDGER -->
         <section class="analytics-card">
             <div class="analytics-header">

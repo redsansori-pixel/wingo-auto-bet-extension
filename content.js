@@ -753,7 +753,12 @@
                         <span id="hudSigMomVal" style="color:#94A3B8;font-size:9px;min-width:30px;text-align:right;">1&times;</span>
                     </div>
                     <div style="font-size:8px;color:#334155;text-align:center;padding-top:2px;">PRNG Independent &middot; Each round is 50/50</div>
-                </div>
+                    <div style="display:flex;align-items:center;gap:6px;padding-top:4px;border-top:1px solid #1E293B;margin-top:3px;">
+                        <span style="font-size:8px;color:#64748B;min-width:76px;font-weight:700;letter-spacing:.06em;">LOCAL SIGNAL</span>
+                        <span id="hudLocalPredBanner" style="font-size:11px;font-weight:800;padding:2px 8px;border-radius:4px;background:#0F172A;color:#94A3B8;border:1px solid #334155;">--</span>
+                        <span id="hudLocalPredConf" style="font-size:10px;font-weight:700;color:#F59E0B;">--%</span>
+                        <span id="hudLocalPredReason" style="font-size:8px;color:#475569;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
+                    </div>                </div>
                 <!-- Auto-Bet Control Panel -->
                 <div class="hud-autobet-section">
                     <div class="hud-autobet-header">
@@ -1851,6 +1856,101 @@
         if (momVal) momVal.textContent = sig.momentum + '\xD7' + (sig.momentum >= 5 ? ' MAX' : '');
     }
 
+    // --- HUD Local Prediction (platform anti-streak model) ---
+    let hudCfgMode = 'contrarian';
+    let hudCfgThreshold = 3;
+
+    // Load saved config
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+        chrome.storage.local.get(['wingo_local_cfg'], function(r) {
+            if (r && r.wingo_local_cfg) {
+                if (r.wingo_local_cfg.mode)      hudCfgMode      = r.wingo_local_cfg.mode;
+                if (r.wingo_local_cfg.threshold) hudCfgThreshold = r.wingo_local_cfg.threshold;
+            }
+        });
+    }
+
+    function computeLocalPredictionHud(history) {
+        if (!Array.isArray(history) || history.length < 2) {
+            return { size: null, confidence: 0, reason: 'Need 2+ records' };
+        }
+        const recentSide = history[0].size;
+        if (!recentSide || recentSide === 'PENDING') {
+            return { size: null, confidence: 0, reason: 'No settled side' };
+        }
+        let streak = 1;
+        for (let i = 1; i < history.length; i++) {
+            if (history[i].size === recentSide) streak++;
+            else break;
+        }
+        let zigzag = 0;
+        for (let i = 0; i < history.length - 1; i++) {
+            if (history[i].size !== history[i + 1].size) zigzag++;
+            else break;
+        }
+        const opp = recentSide === 'BIG' ? 'SMALL' : 'BIG';
+        if (hudCfgMode === 'contrarian') {
+            if (streak >= hudCfgThreshold) {
+                return { size: opp, confidence: Math.min(90, 60 + streak * 7),
+                         reason: 'Anti-streak ' + streak + '\xD7 \u2192 FLIP' };
+            }
+            if (zigzag >= 2) {
+                return { size: recentSide, confidence: 68, reason: 'Zigzag\u2192CONTINUE' };
+            }
+            return { size: recentSide, confidence: 55, reason: 'Short streak\u2192HOLD' };
+        }
+        if (hudCfgMode === 'momentum') {
+            return { size: recentSide, confidence: Math.min(85, 55 + streak * 5),
+                     reason: 'Momentum ' + streak + '\xD7' };
+        }
+        if (streak >= hudCfgThreshold) {
+            return { size: opp, confidence: Math.min(85, 60 + streak * 5),
+                     reason: 'Balanced flip ' + streak + '\xD7' };
+        }
+        if (zigzag >= 2) {
+            return { size: recentSide, confidence: 70, reason: 'Zigzag\u2192CONTINUE' };
+        }
+        return { size: recentSide, confidence: 55, reason: 'Balanced momentum' };
+    }
+
+    function updateHudLocalPrediction(history) {
+        const banner = document.getElementById('hudLocalPredBanner');
+        const conf   = document.getElementById('hudLocalPredConf');
+        const reason = document.getElementById('hudLocalPredReason');
+        if (!banner) return;
+        const pred = computeLocalPredictionHud(history);
+        if (!pred.size) {
+            banner.textContent = '--';
+            banner.style.color = '#94A3B8';
+            banner.style.borderColor = '#334155';
+            banner.style.background = '#0F172A';
+            if (conf)   conf.textContent = '--%';
+            if (reason) reason.textContent = pred.reason || '';
+            return;
+        }
+        banner.textContent = pred.size;
+        if (pred.size === 'BIG') {
+            banner.style.color = '#EF4444';
+            banner.style.borderColor = '#EF4444';
+            banner.style.background = 'rgba(239,68,68,.15)';
+        } else {
+            banner.style.color = '#10B981';
+            banner.style.borderColor = '#10B981';
+            banner.style.background = 'rgba(16,185,129,.15)';
+        }
+        if (conf)   conf.textContent = pred.confidence + '%';
+        if (reason) reason.textContent = pred.reason;
+
+        // Sync config changes from popup storage
+        if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+            chrome.storage.local.get(['wingo_local_cfg'], function(r) {
+                if (r && r.wingo_local_cfg) {
+                    if (r.wingo_local_cfg.mode)      hudCfgMode      = r.wingo_local_cfg.mode;
+                    if (r.wingo_local_cfg.threshold) hudCfgThreshold = r.wingo_local_cfg.threshold;
+                }
+            });
+        }
+    }
     function updateAutoBetLog(msg, color = '#64748B') {
         const log = document.getElementById('hudAutoBetLog');
         if (log) {
@@ -3575,6 +3675,7 @@
             if (elConf) elConf.textContent = `${effectivePred.confidence || 95}%`;
             if (elFoot) elFoot.textContent = `⚡ ${effectivePred.strategyName || 'Unified Pattern Master'}: ${effectivePred.logicType || 'Algorithmic Sureshot'}`;
             updateHudSignals(onScreenHistory);
+            updateHudLocalPrediction(onScreenHistory);
         } catch (err) {
             if (!isContextValid() || (err && String(err.message).includes('Extension context invalidated'))) {
                 if (countdownInterval) clearInterval(countdownInterval);
