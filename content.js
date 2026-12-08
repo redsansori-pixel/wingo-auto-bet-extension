@@ -728,7 +728,14 @@
                     🧠 Smart AI Adaptive Brain v2.0: Calibrating live consensus...
                 </div>
 
-                <!-- Auto-Bet Control Panel -->
+                
+                <!-- Live Last Result -->
+                <div id="hudLiveResult" style="display:flex;align-items:center;justify-content:space-between;background:#0F172A;border:1px solid #1E3A5F;border-radius:6px;padding:5px 10px;margin-bottom:4px;font-size:11px;">
+                    <span style="color:#64748B;font-size:10px;font-weight:700;letter-spacing:1px;">LAST RESULT</span>
+                    <span id="hudLastNum" style="font-weight:900;font-size:15px;color:#94A3B8;">-</span>
+                    <span id="hudLastSize" style="font-weight:700;color:#94A3B8;">---</span>
+                    <span id="hudLastColor" style="font-weight:700;color:#94A3B8;">---</span>
+                </div><!-- Auto-Bet Control Panel -->
                 <div class="hud-autobet-section">
                     <div class="hud-autobet-header">
                         <span class="hud-autobet-title">⚡ AUTO-BET ON SCREEN</span>
@@ -736,13 +743,17 @@
                             <span class="hud-autobet-level-badge hud-autobet-level-l1" id="hudAutoBetLevelBadge" title="Click to Reset to Level 1" style="cursor: pointer;">LVL 1 (1x)</span>
                             <span class="hud-autobet-status" id="hudAutoBetStatus">IDLE</span>
                         </div>
+                        <div id="hudPatternLockBar" style="display:flex;align-items:center;gap:5px;padding:2px 6px;border-radius:4px;background:#1E293B;border:1px solid #334155;margin-top:3px;font-size:10px;">
+                            <span id="hudPatternLockIcon" style="font-size:12px;">🔒</span>
+                            <span id="hudPatternLockMsg" style="color:#F59E0B;font-weight:700;">Waiting for pattern…</span>
+                        </div>
                     </div>
                     <div class="hud-autobet-controls">
                         <div class="hud-autobet-inputs">
                             <span style="color: #94A3B8; font-size: 11px;">Base:</span>
                             <div style="display: flex; align-items: center; background: #0F172A; border: 1px solid #1E3A5F; border-radius: 4px; padding: 2px 7px; gap: 2px;">
                                 <span style="color: #94A3B8; font-size: 10px;">₹</span>
-                                <span id="hudAutoBetBaseStake" style="color: #38BDF8; font-weight: bold; font-size: 11px; min-width: 32px; text-align: center; letter-spacing: 0.5px;">Auto</span>
+                                <input type="number" id="hudAutoBetBaseStake" min="1" max="100000" step="1" value="10" title="Edit base stake" style="color: #38BDF8; font-weight: bold; font-size: 11px; min-width: 42px; max-width: 60px; text-align: center; background: transparent; border: none; outline: none;" />
                             </div>
                             <span style="color: #94A3B8; font-size: 11px; margin-left: 6px;">Mode:</span>
                             <select id="hudAutoBetMode" class="hud-autobet-select">
@@ -936,10 +947,24 @@
         if (selMartingale) {
             selMartingale.onchange = (e) => {
                 autoBetMartingale = e.target.value;
-                autoBetStake = calculateStrict7LevelBaseStake();
+                if (!_userOverrodeBaseStake) autoBetStake = calculateStrict7LevelBaseStake();
                 saveAutoBetConfig();
                 updateAutoBetUI();
             };
+        }
+
+        const baseStakeInput = document.getElementById('hudAutoBetBaseStake');
+        if (baseStakeInput) {
+            baseStakeInput.oninput = () => {
+                const v = parseInt(baseStakeInput.value, 10);
+                if (!isNaN(v) && v >= 1) {
+                    userConfiguredBaseStake = v;
+                    autoBetStake = v;
+                    _userOverrodeBaseStake = true;
+                    saveAutoBetConfig();
+                }
+            };
+            baseStakeInput.onchange = baseStakeInput.oninput;
         }
 
         if (levelBadge) {
@@ -998,6 +1023,10 @@
     let isAutoBetSafeMode = false;
     let safeModePaperWins = 0;
     let safeModeLastTestedPeriod = null;
+    // Pattern-lock: auto-bet only fires when prediction confidence >= threshold
+    const PATTERN_LOCK_MIN_CONFIDENCE = 75; // %
+    let patternLockConsecutiveHigh = 0; // consecutive rounds with high confidence
+    const PATTERN_LOCK_ROUNDS_REQUIRED = 1; // 1 high-confidence round unlocks
 
     // Dedicated Paper Prediction Tracking Map (cleanPeriod => { size, confidence, numbers, timestamp })
     const paperPredictionsHistory = new Map();
@@ -1046,6 +1075,7 @@
                             userConfiguredBaseStake = cfg.baseStake;
                         } else if (cfg.stake && cfg.stake >= 1) {
                             userConfiguredBaseStake = cfg.stake;
+                            _userOverrodeBaseStake = Boolean(cfg.userOverride);
                         }
                     }
                     autoBetStake = calculateStrict7LevelBaseStake();
@@ -1080,6 +1110,7 @@
                     wingo_autobet_config: {
                         stake: autoBetStake,
                         baseStake: userConfiguredBaseStake,
+                        userOverride: _userOverrodeBaseStake,
                         mode: autoBetMode,
                         martingale: autoBetMartingale,
                         maxLevel: maxAutoBetLevel
@@ -1681,10 +1712,62 @@
 
         const inputBaseStake = document.getElementById('hudAutoBetBaseStake');
         if (inputBaseStake) {
-            // ✅ FIX: Read autoBetStake directly — do NOT call calculateStrict7LevelBaseStake here
-            // (calling it from updateAutoBetUI caused recursive low-wallet errors on every UI refresh)
-            inputBaseStake.textContent = `${autoBetStake || 1}`;
+            // Only update value when user hasn't focused the input (avoid overwriting while typing)
+            if (document.activeElement !== inputBaseStake) {
+                inputBaseStake.value = autoBetStake || 1;
+            }
         }
+        // Update pattern lock bar
+        updatePatternLockUI(currentPrediction);
+    }
+
+    function updatePatternLockUI(pred) {
+        const lockIcon = document.getElementById('hudPatternLockIcon');
+        const lockMsg = document.getElementById('hudPatternLockMsg');
+        if (!lockIcon || !lockMsg) return;
+        const conf = pred ? (Number(pred.confidence) || 0) : 0;
+        const isLocked = pred && pred.isLocked;
+        const isPending = !pred || pred.size === 'PENDING' || isLocked;
+        if (isPending) {
+            lockIcon.textContent = '🔒';
+            lockMsg.style.color = '#F59E0B';
+            lockMsg.textContent = 'Pattern Lock: Waiting for signal…';
+        } else if (conf < PATTERN_LOCK_MIN_CONFIDENCE) {
+            lockIcon.textContent = '🔒';
+            lockMsg.style.color = '#F59E0B';
+            lockMsg.textContent = `Pattern Lock: Confidence ${conf}% < ${PATTERN_LOCK_MIN_CONFIDENCE}% threshold`;
+        } else {
+            lockIcon.textContent = '✅';
+            lockMsg.style.color = '#10B981';
+            lockMsg.textContent = `Pattern Unlocked — ${conf}% confidence · ${pred.size} · Bet ready`;
+        }
+    }
+
+    function updateLiveResultUI() {
+        const numEl = document.getElementById('hudLastNum');
+        const sizeEl = document.getElementById('hudLastSize');
+        const colorEl = document.getElementById('hudLastColor');
+        if (!numEl || !sizeEl || !colorEl) return;
+        const last = onScreenHistory && onScreenHistory[0];
+        if (!last) {
+            numEl.textContent = '-';
+            sizeEl.textContent = '---';
+            colorEl.textContent = '---';
+            return;
+        }
+        const num = last.number !== null && last.number !== undefined ? String(last.number) : '-';
+        const size = last.size || '---';
+        const color = last.colorFormatted || last.color || '---';
+        numEl.textContent = num;
+        numEl.style.color = last.ballClass === 'ball-green' ? '#34D399'
+            : last.ballClass === 'ball-red' ? '#F87171'
+            : last.ballClass === 'ball-dual-green' ? '#A78BFA'
+            : '#94A3B8';
+        sizeEl.textContent = size;
+        sizeEl.style.color = size === 'BIG' ? '#818CF8' : '#34D399';
+        colorEl.textContent = color;
+        colorEl.style.color = color.toLowerCase().includes('green') ? '#34D399'
+            : color.toLowerCase().includes('red') ? '#F87171' : '#A78BFA';
     }
 
     function updateAutoBetLog(msg, color = '#64748B') {
@@ -2974,6 +3057,18 @@
             if (!currentPrediction || currentPrediction.size === 'PENDING') return;
             const predPeriod = String(currentPrediction.period).replace(/\D/g, '');
             if (predPeriod !== cleanPeriod) return;
+
+            // 🔒 PATTERN LOCK: Block auto-bet until prediction confidence meets threshold
+            const predConf = Number(currentPrediction.confidence) || 0;
+            if (currentPrediction.isLocked || predConf < PATTERN_LOCK_MIN_CONFIDENCE) {
+                patternLockConsecutiveHigh = 0;
+                updatePatternLockUI(currentPrediction);
+                updateAutoBetLog('Lock: conf ' + predConf + '% < ' + PATTERN_LOCK_MIN_CONFIDENCE + '% — holding', '#F59E0B');
+                console.log('[WinGo AutoBet] Pattern Lock: conf=' + predConf);
+                return;
+            }
+            patternLockConsecutiveHigh = Math.min(patternLockConsecutiveHigh + 1, 10);
+            updatePatternLockUI(currentPrediction);
 
             // 🛡️ SAFE MODE RISK-FILTER:
             // If in Safe Mode after Level 3 loss, do NOT place real bet until:
