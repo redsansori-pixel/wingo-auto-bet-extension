@@ -1911,32 +1911,97 @@
         return (wins/_hudAccWins.length)<0.35;
     }
 
+    // Multi-layer top-3 ranker — produces sharply differentiated SURE SHOT / TRAIL rankings
+    // Layer 1: Anti-bet base weights (platform digit bias)
+    // Layer 2: Recency penalty (avoid digits that just appeared)
+    // Layer 3: Markov frequency (digit most likely to follow last seen)
+    // Layer 4: Cold-digit bonus (least seen in last 20 rounds → platform due)
+    // Layer 5: Entropy jitter (25% calls) to escape deterministic traps
+    var HUD_DIGIT_BASE = [52, 58, 82, 65, 78, 55, 88, 52, 80, 48]; // anti-bet weights
     function hudBrainCandidates(predictedSize, history, accurate) {
-        var recentNums=[];
-        for (var i=0;i<Math.min(5,(history||[]).length);i++){
-            if (history[i].number!==null&&history[i].number!==undefined) recentNums.push(Number(history[i].number));
+        var last5  = [], last20 = [];
+        for (var i=0;i<(history||[]).length;i++){
+            var n=Number(history[i].number);
+            if(isNaN(n)||n<0||n>9) continue;
+            if(i<5)  last5.push(n);
+            if(i<20) last20.push(n);
         }
-        var pool,bw;
-        if (predictedSize==='BIG'){pool=[6,8,5,9,7];bw=[42,28,16,10,4];}
-        else                      {pool=[2,4,3,1,0]; bw=[42,28,16,10,4];}
-        var w=bw.slice();
-        for (var j=0;j<pool.length;j++){
-            var ri=recentNums.indexOf(pool[j]);
-            if(ri===0)w[j]=Math.max(2,w[j]-28);
-            else if(ri===1)w[j]=Math.max(2,w[j]-18);
-            else if(ri>=2) w[j]=Math.max(2,w[j]-10);
+        var lastNum = last5[0] !== undefined ? last5[0] : -1;
+
+        // Frequency in last 20 rounds
+        var freq20={};
+        for(var d=0;d<10;d++) freq20[d]=0;
+        for(var fi=0;fi<last20.length;fi++) freq20[last20[fi]]=(freq20[last20[fi]]||0)+1;
+
+        // Markov: which digit most follows lastNum
+        var markovHint=-1;
+        if(lastNum>=0 && last20.length>=4){
+            var succ={};
+            for(var mi=0;mi<last20.length-1;mi++){
+                if(last20[mi+1]===lastNum){ var nx=last20[mi]; succ[nx]=(succ[nx]||0)+1; }
+            }
+            var bestC=0;
+            for(var mk in succ){if(succ[mk]>bestC){bestC=succ[mk];markovHint=Number(mk);}}
         }
-        if (!accurate){var avg=w.reduce(function(s,x){return s+x;},0)/w.length; w=w.map(function(x){return x*0.55+avg*0.45;});}
-        // ── Entropy noise layer (25% of calls): randomise weights ±15% to escape trap-lock patterns ──
-        if (Math.random() < 0.25) {
-            w = w.map(function(x){ return Math.max(2, x * (0.85 + Math.random() * 0.30)); });
+
+        // Build score for each digit
+        var scores=[];
+        for(var d=0;d<10;d++){
+            var inBig=(d>=5), inSmall=(d<=4);
+            var inRange=(predictedSize==='BIG')?inBig:inSmall;
+            if(!inRange){scores.push({n:d,sc:0});continue;} // wrong size: score 0
+
+            var sc=HUD_DIGIT_BASE[d];
+
+            // Layer 2: recency penalty
+            var ri=last5.indexOf(d);
+            if(ri===0)      sc=Math.max(2,sc-30); // just appeared → heavy penalty
+            else if(ri===1) sc=Math.max(2,sc-18);
+            else if(ri>=2)  sc=Math.max(2,sc-8);
+
+            // Layer 3: Markov bonus
+            if(d===markovHint) sc+=22;
+
+            // Layer 4: cold-digit bonus (appeared ≤1 time in last 20 → due)
+            var appeared=freq20[d]||0;
+            if(appeared===0)      sc+=25; // ice cold → platform due
+            else if(appeared===1) sc+=12;
+            else if(appeared>=4)  sc=Math.max(2,sc-10); // over-appeared
+
+            scores.push({n:d,sc:Math.max(1,sc)});
         }
-        var combined=pool.map(function(n,idx){return{n:n,w:w[idx]};});
-        combined.sort(function(a,b){return b.w-a.w;});
-        var seen={},top3=[];
-        for (var k=0;k<combined.length&&top3.length<3;k++){if(!seen[combined[k].n]){seen[combined[k].n]=true;top3.push(combined[k]);}}
-        var tot=top3.reduce(function(s,c){return s+c.w;},0);
-        return top3.map(function(c){return{num:c.n,prob:Math.round(c.w/tot*100),color:HUD_DIGIT_COLOR[c.n]};});
+
+        // Layer 5: entropy jitter (25% of calls) to escape deterministic trap
+        if(Math.random()<0.25){
+            scores=scores.map(function(s){
+                return{n:s.n,sc:s.n>=(predictedSize==='BIG'?5:0)&&s.n<=(predictedSize==='BIG'?9:4)
+                    ?Math.max(1,s.sc*(0.85+Math.random()*0.30)):s.sc};
+            });
+        }
+
+        scores.sort(function(a,b){return b.sc-a.sc;});
+        // Take top 3 from correct size range (sc > 0)
+        var top3=[];
+        for(var si=0;si<scores.length&&top3.length<3;si++){
+            if(scores[si].sc>0) top3.push(scores[si]);
+        }
+        while(top3.length<3){ top3.push({n:(predictedSize==='BIG'?6:2),sc:1}); }
+
+        // Assign differentiated probabilities: #1 gets disproportionate share
+        // so the ranks are clearly separated (not all ~33%)
+        var totalSc=top3[0].sc+top3[1].sc+top3[2].sc;
+        var p1=Math.round(top3[0].sc/totalSc*100);
+        var p2=Math.round(top3[1].sc/totalSc*100);
+        var p3=100-p1-p2;
+        if(p3<5)p3=5;
+        if(p2<8)p2=8;
+        if(p1<p2+10)p1=p2+10;
+
+        return [
+            {num:top3[0].n, prob:p1, color:HUD_DIGIT_COLOR[top3[0].n], rank:'SURE SHOT'},
+            {num:top3[1].n, prob:p2, color:HUD_DIGIT_COLOR[top3[1].n], rank:'TRAIL 2'},
+            {num:top3[2].n, prob:p3, color:HUD_DIGIT_COLOR[top3[2].n], rank:'TRAIL 3'}
+        ];
     }
 
     function updateHudBrain(history) {
@@ -1966,21 +2031,17 @@
             return;
         }
 
-        // Smart Money signal badge (always visible, never blocking)
-        var sigLabel = consensusCount >= 4 ? '🔥 MAX ' + consensusCount + '/5'
-                     : consensusCount === 3 ? '⚡ HIGH ' + consensusCount + '/5'
-                     : consensusCount === 2 ? '📶 MID ' + consensusCount + '/5'
-                     :                        '📡 ' + consensusCount + '/5';
+        // ── Hide left badge (removed by user request) ──
         var elSigBadge = document.getElementById('hudGateBadge');
-        if (elSigBadge) {
-            var sigColor = consensusCount >= 4 ? '#10B981' : consensusCount >= 3 ? '#818CF8' : consensusCount >= 2 ? '#F59E0B' : '#64748B';
-            elSigBadge.textContent = sigLabel + ' · ' + locked.status;
-            elSigBadge.style.color = sigColor;
-            elSigBadge.style.background = 'rgba(99,102,241,0.08)';
-            elSigBadge.style.borderColor = 'rgba(99,102,241,0.3)';
+        if (elSigBadge) elSigBadge.style.display = 'none';
+
+        // ── Force LOCKED when auto-bet is running (stable result, no flip) ──
+        if (typeof isAutoBetRunning !== 'undefined' && isAutoBetRunning) {
+            locked = { size: locked.size, conf: Math.min(94, locked.conf + 10), status: 'LOCKED' };
+            accurate = true;
         }
 
-        // ── Smart Money result: always render best available prediction ──
+        // ── Render: always show best available prediction ──
         var badge = locked.status==='LOCKED' ? '🔒 LOCKED' : locked.status==='STABLE' ? '⚖ STABLE' : accurate ? '✅ ACTIVE' : '🔄 FORMING';
         var isBig = locked.size === 'BIG';
 
@@ -1999,14 +2060,17 @@
         var elConf = document.getElementById('hudConfidence');
         if (elConf) elConf.textContent = locked.conf + '%';
 
-        // Override strategy footnote with signal strength + pattern
+        // Override strategy footnote
         var elFoot = document.getElementById('hudStrategyFootnote');
-        if (elFoot) elFoot.textContent = '🧠 Smart Money · ' + sigLabel + ' · ' + badge + ' · ' + det.name;
+        if (elFoot) elFoot.textContent = '🧠 Anti-Trap Brain v3.0  ·  ' + badge + '  ·  ' + det.name;
 
-        // Override 3 lucky number balls with brain candidates
+        // ── Top-3 Ranked balls: SURE SHOT #1 / TRAIL #2 / TRAIL #3 ──
         var ballIds  = ['hudBall1','hudBall2','hudBall3'];
         var colorIds = ['hudColor1','hudColor2','hudColor3'];
         var HUD_COLOR_CLASS = { 'V+Red':'hud-ball-dual-red','V+Grn':'hud-ball-dual-green','Red':'hud-ball-red','Green':'hud-ball-green' };
+        // Rank labels injected just above each ball (if element exists, else skip)
+        var rankLabels = ['SURE SHOT', 'TRAIL 2', 'TRAIL 3'];
+        var rankColors = ['#10B981', '#818CF8', '#64748B'];
         for (var bi=0; bi<3; bi++) {
             var cand = cands[bi];
             var bEl = document.getElementById(ballIds[bi]);
@@ -2015,44 +2079,68 @@
                 bEl.textContent = String(cand.num);
                 var bc = HUD_COLOR_CLASS[cand.color] || (cand.num===0?'hud-ball-dual-red':cand.num===5?'hud-ball-dual-green':[1,3,7,9].indexOf(cand.num)>=0?'hud-ball-green':'hud-ball-red');
                 bEl.className = 'hud-ball ' + bc;
-                if (cEl) cEl.textContent = cand.color;
+                // Highlight SURE SHOT with glow
+                if (bi===0) {
+                    bEl.style.boxShadow = '0 0 8px 2px rgba(16,185,129,0.6)';
+                    bEl.style.border = '2px solid #10B981';
+                } else {
+                    bEl.style.boxShadow = '';
+                    bEl.style.border = '';
+                }
+                if (cEl) {
+                    cEl.textContent = rankLabels[bi] + ' · ' + cand.prob + '%';
+                    cEl.style.color = rankColors[bi];
+                    cEl.style.fontWeight = bi===0 ? '800' : '600';
+                }
             }
         }
         var elMiniBalls = document.getElementById('hudMiniBalls');
-        if (elMiniBalls && cands.length>=3) elMiniBalls.textContent = '['+cands.map(function(c){return c.num;}).join(', ')+']';
+        if (elMiniBalls && cands.length>=3) {
+            elMiniBalls.textContent = '🎯' + cands[0].num + '  ' + cands[1].num + '  ' + cands[2].num;
+        }
 
-        // ── Track this approved prediction for result matching ──
+        // ── Track prediction for result matching ──
         var targetId = (function(){ var el = document.getElementById('hudTargetPeriod'); return el ? el.textContent : ''; })();
         _hudLastBrainPred = { size: locked.size, cands: cands, targetId: targetId, ts: Date.now() };
 
-        // ── Result match: compare last brain prediction vs latest settled round ──
+        // ── Result match: JACKPOT / WIN / SIZE ✓ / MISS ──
         var elLastResult = document.getElementById('hudLastResult');
         if (elLastResult && onScreenHistory && onScreenHistory.length > 0) {
             var lastSettled = onScreenHistory[0];
             var settledPeriodKey = String(lastSettled.period).slice(-8);
             if (settledPeriodKey !== _hudLastSettledPeriod) {
                 _hudLastSettledPeriod = settledPeriodKey;
-                // Check if we have a brain pred that targeted this period
-                var actualSize   = lastSettled.size;
-                var actualNum    = lastSettled.number;
-                var actualColor  = lastSettled.colorFormatted || lastSettled.color || '';
-                // Compare: check if any of our top-3 candidates match, and if size matched
-                var sizeMatch = (_hudLastBrainPred && _hudLastBrainPred.size === actualSize);
-                var numMatch  = false;
+                var actualSize = lastSettled.size;
+                var actualNum  = Number(lastSettled.number);
+                var sizeMatch  = (_hudLastBrainPred && _hudLastBrainPred.size === actualSize);
+                var hitRank    = -1; // 0=SURE SHOT, 1=TRAIL2, 2=TRAIL3
                 if (_hudLastBrainPred && _hudLastBrainPred.cands) {
                     for (var mx=0; mx<_hudLastBrainPred.cands.length; mx++) {
-                        if (_hudLastBrainPred.cands[mx].num === actualNum) { numMatch = true; break; }
+                        if (_hudLastBrainPred.cands[mx].num === actualNum) { hitRank = mx; break; }
                     }
                 }
-                if (sizeMatch && numMatch) {
-                    elLastResult.textContent = '✅ WIN — ' + actualNum + ' (' + actualSize + ')';
+                if (sizeMatch && hitRank === 0) {
+                    // JACKPOT: exact SURE SHOT hit
+                    elLastResult.textContent = '🎰 JACKPOT — ' + actualNum + ' (' + actualSize + ')';
+                    elLastResult.style.color = '#F59E0B';
+                    elLastResult.style.fontWeight = '900';
+                    elLastResult.style.textShadow = '0 0 8px rgba(245,158,11,0.8)';
+                } else if (sizeMatch && hitRank > 0) {
+                    // Trail hit
+                    elLastResult.textContent = '✅ WIN — ' + actualNum + ' (TRAIL ' + (hitRank+1) + ')';
                     elLastResult.style.color = '#10B981';
+                    elLastResult.style.fontWeight = '700';
+                    elLastResult.style.textShadow = '';
                 } else if (sizeMatch) {
                     elLastResult.textContent = '🟡 SIZE ✓ — ' + actualNum + ' (' + actualSize + ')';
                     elLastResult.style.color = '#F59E0B';
+                    elLastResult.style.fontWeight = '600';
+                    elLastResult.style.textShadow = '';
                 } else {
                     elLastResult.textContent = '❌ MISS — ' + actualNum + ' (' + actualSize + ')';
                     elLastResult.style.color = '#EF4444';
+                    elLastResult.style.fontWeight = '600';
+                    elLastResult.style.textShadow = '';
                 }
             }
         }

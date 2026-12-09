@@ -657,12 +657,7 @@ document.addEventListener('DOMContentLoaded', () =>
           var brain = computeBrainPrediction(history);
           if (!brain.nextSize || !brain.candidates.length) return;
 
-          // \u2500\u2500 Smart Money Signal Strength (never blocks \u2014 always shows best prediction) \u2500\u2500
-          var cc = brain.consensusCount || 0;
-          var sigStrength = cc >= 4 ? '\ud83d\udd25 MAX SIGNAL ' + cc + '/5'
-                          : cc === 3 ? '\u26a1 HIGH SIGNAL ' + cc + '/5'
-                          : cc === 2 ? '\ud83d\udcf6 MID SIGNAL ' + cc + '/5'
-                          :            '\ud83d\udce1 SIGNAL ' + cc + '/5';
+          // No gate \u2014 always render prediction
 
           var el = function(id){ return document.getElementById(id); };
 
@@ -678,10 +673,10 @@ document.addEventListener('DOMContentLoaded', () =>
           if (confVal) confVal.textContent = brain.confidence + '%';
           if (confBar) confBar.style.width = brain.confidence + '%';
 
-          // Override strategy label \u2014 show signal strength
+          // Override strategy label
           var stratEl = el('txtStrategyName'), logicEl = el('txtLogicDescription');
-          if (stratEl) stratEl.textContent = '\uD83E\uDDE0 Smart Money \u00B7 Anti-Trap Engine v3.0';
-          if (logicEl) logicEl.textContent = sigStrength + '  \u00B7  ' + brain.strategyText;
+          if (stratEl) stratEl.textContent = '\uD83E\uDDE0 Anti-Trap Engine v3.0';
+          if (logicEl) logicEl.textContent = brain.strategyText;
 
           // Override color badge from rank-1 candidate
           var c1 = brain.candidates[0];
