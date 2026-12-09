@@ -554,6 +554,10 @@ document.addEventListener('DOMContentLoaded', () =>
               scores.push({ d: d, sc: sc });
           }
 
+          // ── Entropy noise layer (25% of calls): ±15% jitter to break deterministic trap-lock ──
+          if (Math.random() < 0.25) {
+              scores = scores.map(function(s){ return { d: s.d, sc: Math.max(2, s.sc * (0.85 + Math.random() * 0.30)) }; });
+          }
           scores.sort(function(a, b){ return b.sc - a.sc; });
 
           // Pick 3 distinct, ensuring top-1 is from predicted-size range
@@ -678,6 +682,19 @@ document.addEventListener('DOMContentLoaded', () =>
                   if (cEl) cEl.textContent = '-';
               }
           }
+
+          // ── Push popup brain result to storage so HUD panel shows the SAME prediction ──
+          try {
+              chrome.storage.local.set({ wingo_brain_pred: {
+                  size:         brain.nextSize,
+                  confidence:   brain.confidence,
+                  status:       brain.status,
+                  patternName:  brain.patternName,
+                  strategyText: brain.strategyText,
+                  candidates:   brain.candidates,
+                  timestamp:    Date.now()
+              }});
+          } catch(e) {}
       }
 
       function streak30(streak31)

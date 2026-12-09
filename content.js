@@ -1902,6 +1902,10 @@
             else if(ri>=2) w[j]=Math.max(2,w[j]-10);
         }
         if (!accurate){var avg=w.reduce(function(s,x){return s+x;},0)/w.length; w=w.map(function(x){return x*0.55+avg*0.45;});}
+        // ── Entropy noise layer (25% of calls): randomise weights ±15% to escape trap-lock patterns ──
+        if (Math.random() < 0.25) {
+            w = w.map(function(x){ return Math.max(2, x * (0.85 + Math.random() * 0.30)); });
+        }
         var combined=pool.map(function(n,idx){return{n:n,w:w[idx]};});
         combined.sort(function(a,b){return b.w-a.w;});
         var seen={},top3=[];
@@ -1911,9 +1915,7 @@
     }
 
     function updateHudBrain(history) {
-        var patEl = document.getElementById('hudBrainPattern');
-        if (!patEl) return;
-        if (!Array.isArray(history)||history.length<3){patEl.textContent='LOADING...';return;}
+        if (!Array.isArray(history)||history.length<3) return;
         var sizes = hudBrainGetSizes(history);
         var det   = hudBrainDetect(sizes);
         var rawSize = det.nextSize || _hudOpp(sizes[0]) || 'BIG';
@@ -1922,31 +1924,62 @@
         var accurate= locked.status==='LOCKED'||(det.accurate&&locked.status==='ACTIVE');
         var cands   = hudBrainCandidates(locked.size, history, accurate);
 
-        var badge = locked.status==='LOCKED' ? '🔒' : locked.status==='STABLE' ? '⚖' : accurate ? '✅' : '🔄';
-        patEl.textContent = det.name;
-        var posEl=document.getElementById('hudBrainPos');
-        if (posEl) posEl.textContent = det.posStr;
-        var dotsEl=document.getElementById('hudBrainDots');
-        if (dotsEl) dotsEl.textContent = sizes.slice(0,8).map(function(s){return s==='BIG'?'●':'○';}).join('');
-        var predEl=document.getElementById('hudBrainPred');
-        if (predEl){
-            predEl.textContent=locked.size;
-            predEl.style.color=locked.size==='BIG'?'#EF4444':'#10B981';
-            predEl.style.borderColor=locked.size==='BIG'?'#EF4444':'#10B981';
-            predEl.style.background=locked.size==='BIG'?'rgba(239,68,68,.15)':'rgba(16,185,129,.15)';
+        // ── Unified Brain Result: patch HUD balls directly (same elements as updateHudUI) ──
+        var badge = locked.status==='LOCKED' ? '🔒 LOCKED' : locked.status==='STABLE' ? '⚖ STABLE' : accurate ? '✅ ACTIVE' : '🔄 FORMING';
+        var isBig = locked.size === 'BIG';
+
+        // Override HUD forecast size with brain result
+        var elForecast = document.getElementById('hudForecastSize');
+        if (elForecast) {
+            elForecast.textContent = locked.size;
+            elForecast.className = 'hud-forecast-size ' + (isBig ? 'hud-size-big' : 'hud-size-small');
         }
-        var confEl=document.getElementById('hudBrainConf');
-        if (confEl) confEl.textContent=locked.conf+'%';
-        var stratEl=document.getElementById('hudBrainStrat');
-        if (stratEl) stratEl.textContent=badge+' '+det.name+' \xB7 '+locked.conf+'%';
-        var ns=[document.getElementById('hudBrainN1'),document.getElementById('hudBrainN2'),document.getElementById('hudBrainN3')];
-        var ps=[document.getElementById('hudBrainP1'),document.getElementById('hudBrainP2'),document.getElementById('hudBrainP3')];
-        var cs=[document.getElementById('hudBrainC1'),document.getElementById('hudBrainC2'),document.getElementById('hudBrainC3')];
-        for (var i=0;i<3;i++){
-            if(ns[i]) ns[i].textContent=cands[i]?cands[i].num:'?';
-            if(ps[i]) ps[i].textContent=cands[i]?cands[i].prob+'%':'--%';
-            if(cs[i]) cs[i].textContent=cands[i]?cands[i].color:'--';
+        var elMiniSize = document.getElementById('hudMiniSize');
+        if (elMiniSize) { elMiniSize.textContent = locked.size; elMiniSize.style.color = isBig ? '#818CF8' : '#34D399'; }
+        var launcherBadge = document.getElementById('launcherBadge');
+        if (launcherBadge) { launcherBadge.textContent = locked.size; launcherBadge.style.background = isBig ? '#818CF8' : '#34D399'; }
+
+        // Override confidence
+        var elConf = document.getElementById('hudConfidence');
+        if (elConf) elConf.textContent = locked.conf + '%';
+
+        // Override strategy footnote
+        var elFoot = document.getElementById('hudStrategyFootnote');
+        if (elFoot) elFoot.textContent = '⚡ Anti-Trap Brain v3.0: ' + badge + ' · ' + det.name;
+
+        // Override 3 lucky number balls with brain candidates
+        var ballIds  = ['hudBall1','hudBall2','hudBall3'];
+        var colorIds = ['hudColor1','hudColor2','hudColor3'];
+        var HUD_COLOR_CLASS = { 'V+Red':'hud-ball-dual-red','V+Grn':'hud-ball-dual-green','Red':'hud-ball-red','Green':'hud-ball-green' };
+        for (var bi=0; bi<3; bi++) {
+            var cand = cands[bi];
+            var bEl = document.getElementById(ballIds[bi]);
+            var cEl = document.getElementById(colorIds[bi]);
+            if (bEl && cand) {
+                bEl.textContent = String(cand.num);
+                var bc = HUD_COLOR_CLASS[cand.color] || (cand.num===0?'hud-ball-dual-red':cand.num===5?'hud-ball-dual-green':[1,3,7,9].indexOf(cand.num)>=0?'hud-ball-green':'hud-ball-red');
+                bEl.className = 'hud-ball ' + bc;
+                if (cEl) cEl.textContent = cand.color;
+            }
         }
+        var elMiniBalls = document.getElementById('hudMiniBalls');
+        if (elMiniBalls && cands.length>=3) elMiniBalls.textContent = '['+cands.map(function(c){return c.num;}).join(', ')+']';
+
+        // ── Save unified brain result to storage so popup panel shows identical result ──
+        try {
+            if (isContextValid()) {
+                chrome.storage.local.set({ wingo_brain_pred: {
+                    size: locked.size,
+                    confidence: locked.conf,
+                    status: locked.status,
+                    patternName: det.name,
+                    strategyText: badge + '  ·  ' + det.name + '  ·  ' + locked.size + '  ·  ' + locked.conf + '%',
+                    candidates: cands.map(function(c,i){ return { number: c.num, prob: c.prob, color: c.color,
+                        ballClass: HUD_COLOR_CLASS[c.color]||'hud-ball-red' }; }),
+                    timestamp: Date.now()
+                }});
+            }
+        } catch(e) {}
     }
 
     function updateAutoBetLog(msg, color = '#64748B') {
@@ -4446,6 +4479,41 @@
             return false;
         });
     } catch (e) { }
+
+    // ── Storage listener: popup publishes wingo_brain_pred → apply to HUD immediately ──
+    try {
+        chrome.storage.onChanged.addListener(function(changes, area) {
+            if (area !== 'local' || !changes.wingo_brain_pred) return;
+            var bp = changes.wingo_brain_pred.newValue;
+            if (!bp || !bp.size || !bp.candidates || !bp.candidates.length) return;
+            var isBig = bp.size === 'BIG';
+            var elForecast = document.getElementById('hudForecastSize');
+            if (elForecast) { elForecast.textContent = bp.size; elForecast.className = 'hud-forecast-size ' + (isBig ? 'hud-size-big' : 'hud-size-small'); }
+            var elConf = document.getElementById('hudConfidence');
+            if (elConf) elConf.textContent = (bp.confidence || 90) + '%';
+            var elFoot = document.getElementById('hudStrategyFootnote');
+            if (elFoot) elFoot.textContent = '⚡ Anti-Trap Brain v3.0: ' + (bp.strategyText || bp.status || '');
+            var ballIds  = ['hudBall1','hudBall2','hudBall3'];
+            var colorIds = ['hudColor1','hudColor2','hudColor3'];
+            var HUD_CC = { 'V+Red':'hud-ball-dual-red','V+Grn':'hud-ball-dual-green','Red':'hud-ball-red','Green':'hud-ball-green' };
+            for (var bi=0; bi<3; bi++) {
+                var cand = bp.candidates[bi];
+                var bEl = document.getElementById(ballIds[bi]);
+                var cEl = document.getElementById(colorIds[bi]);
+                if (bEl && cand) {
+                    var num = cand.number !== undefined ? cand.number : cand.num;
+                    bEl.textContent = String(num);
+                    var bc2 = HUD_CC[cand.color] || (num===0?'hud-ball-dual-red':num===5?'hud-ball-dual-green':[1,3,7,9].indexOf(num)>=0?'hud-ball-green':'hud-ball-red');
+                    bEl.className = 'hud-ball ' + bc2;
+                    if (cEl) cEl.textContent = cand.color;
+                }
+            }
+            var elMiniSize = document.getElementById('hudMiniSize');
+            if (elMiniSize) { elMiniSize.textContent = bp.size; elMiniSize.style.color = isBig ? '#818CF8' : '#34D399'; }
+            var launcherBadge = document.getElementById('launcherBadge');
+            if (launcherBadge) { launcherBadge.textContent = bp.size; launcherBadge.style.background = isBig ? '#818CF8' : '#34D399'; }
+        });
+    } catch(e) {}
 
     // Listen to user clicking duration tabs or navigating on the game page
     document.addEventListener('click', (e) => {
