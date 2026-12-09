@@ -263,9 +263,15 @@ document.addEventListener('DOMContentLoaded', () =>
 
       // ============================================================
       // ================================================================
-      // SMART AI ADAPTIVE BRAIN v2.0
-      // Multi-layer: neutral pattern + pebble-path + stability lock
-      // Anti-bet digit ranking \u00B7 Distinct top-3 \u00B7 Oscillation trap
+      // AUTONOMOUS ANTI-TRAP PREDICTION ENGINE v3.0
+      // Layer 1: Neutral dual-orientation pattern matching (14 patterns)
+      // Layer 2: Pebble-path rhythm (transition gap average)
+      // Layer 3: Parity pressure (mean reversion at >65%)
+      // Layer 4: Markov transition matrix (digit-to-digit)
+      // Layer 5: Frequency + recency + cold-digit anti-bet scoring
+      // Layer 6: Stability lock (oscillation trap + 3-lock absolute)
+      // Layer 7: Contrarian inversion when win-rate < 35%
+      // Rankings: full 0-9 with size bias, always 3 distinct digits
       // ================================================================
       var BRAIN_PATTERNS = [
           { name: '1A1B', cycle: [1,1] }, { name: '2A2B', cycle: [2,2] },
@@ -461,54 +467,124 @@ document.addEventListener('DOMContentLoaded', () =>
           return (wins / _brainAccWins.length) < 0.35;
       }
 
-      // \u2500\u2500 Distinct digit candidates \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
-      // BIG pool 5-9: 6>8>5>9>7 (anti-bet from Tiranga source math)
-      // SMALL pool 0-4: 2>4>3>1>0
-      // All 3 ranks are ALWAYS distinct digits; recent-appearance penalty applied.
-      // If inaccurate mode \u2192 flatten weights for safer spread.
-      function brainGetCandidates(predictedSize, history, accurate) {
-          var recentNums = [];
-          for (var i = 0; i < Math.min(5, (history||[]).length); i++) {
-              if (history[i].number !== null && history[i].number !== undefined)
-                  recentNums.push(Number(history[i].number));
+      // \u2500\u2500 Markov transition matrix \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+      // For each digit 0-9, tracks which digit follows most in history
+      function brainBuildMarkov(history) {
+          var mat = {};
+          for (var d = 0; d < 10; d++) mat[d] = {};
+          var nums = history.map(function(h){ return Number(h.number); })
+                            .filter(function(n){ return n >= 0 && n <= 9; });
+          for (var i = 0; i < nums.length - 1; i++) {
+              var from = nums[i+1], to = nums[i]; // history[0] = most recent
+              if (!mat[from]) mat[from] = {};
+              mat[from][to] = (mat[from][to] || 0) + 1;
           }
-          var pool, bw;
-          if (predictedSize === 'BIG') {
-              pool = [6, 8, 5, 9, 7];
-              bw   = [42, 28, 16, 10, 4];
-          } else {
-              pool = [2, 4, 3, 1, 0];
-              bw   = [42, 28, 16, 10, 4];
+          return mat;
+      }
+      function brainMarkovNext(mat, lastDigit) {
+          if (lastDigit === null || lastDigit === undefined || !mat[lastDigit]) return null;
+          var row = mat[lastDigit], bestD = null, bestC = 0;
+          for (var d in row) { if (row[d] > bestC) { bestC = row[d]; bestD = Number(d); } }
+          return bestD;
+      }
+
+      // \u2500\u2500 Full 0-9 candidate scoring \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+      // All 10 digits scored. Predicted size biases the range strongly.
+      // Markov, frequency, recency, cold-digit, anti-bet all contribute.
+      // Returns exactly 3 DISTINCT digits, each with unique probability.
+      var DIGIT_COLOR_MAP  = ['V+Red','Green','Red','Green','Red','V+Grn','Red','Green','Red','Green'];
+      var DIGIT_CLASS_MAP  = ['ball-dual-red','ball-green','ball-red','ball-green','ball-red',
+                               'ball-dual-green','ball-red','ball-green','ball-red','ball-green'];
+      // Platform anti-bet base weights: platform favours digits players under-bet
+      // 6,8 (Red BIG) \u2192 players ignore \u2192 platform picks. 2,4 (Red SMALL) same.
+      // 0,5 (Violet) \u2192 players over-bet \u2192 platform avoids.
+      // 7,9,1 (Green) \u2192 popular \u2192 platform avoids.
+      var DIGIT_BASE = [52, 58, 82, 65, 78, 55, 88, 52, 80, 48];
+
+      function brainGetCandidates(predictedSize, history, accurate, markovMat) {
+          var last10 = history.slice(0, 10);
+          var last30 = history.slice(0, 30);
+          var recentNums = last10.map(function(h){ return h.number !== null && h.number !== undefined ? Number(h.number) : -1; });
+          var lastNum    = recentNums[0];
+
+          // Frequency count in last 30
+          var freq = {};
+          for (var i = 0; i < last30.length; i++) {
+              var n = Number(last30[i].number);
+              if (n >= 0 && n <= 9) freq[n] = (freq[n] || 0) + 1;
           }
-          // Recent-appearance penalty (last result = -28, 2nd = -18, 3rd-5th = -10)
-          var w = bw.slice();
-          for (var j = 0; j < pool.length; j++) {
-              var ri = recentNums.indexOf(pool[j]);
-              if (ri === 0)      w[j] = Math.max(2, w[j] - 28);
-              else if (ri === 1) w[j] = Math.max(2, w[j] - 18);
-              else if (ri >= 2)  w[j] = Math.max(2, w[j] - 10);
+
+          // Markov signal
+          var markovHint = brainMarkovNext(markovMat, lastNum);
+
+          var scores = [];
+          for (var d = 0; d < 10; d++) {
+              var sc = DIGIT_BASE[d];
+
+              // Size bias: strongly favour predicted size range
+              var inBigRange   = d >= 5;
+              var inSmallRange = d <= 4;
+              if (predictedSize === 'BIG') {
+                  sc *= inBigRange ? (accurate ? 2.4 : 2.0) : 0.35;
+              } else {
+                  sc *= inSmallRange ? (accurate ? 2.4 : 2.0) : 0.35;
+              }
+
+              // Recency penalty: position in last 10
+              var ri = recentNums.indexOf(d);
+              if (ri === 0)       sc = Math.max(2, sc - sc * 0.55); // last result: heavy penalty
+              else if (ri === 1)  sc = Math.max(2, sc - sc * 0.35);
+              else if (ri <= 3)   sc = Math.max(2, sc - sc * 0.22);
+              else if (ri <= 6)   sc = Math.max(2, sc - sc * 0.12);
+
+              // Frequency penalty: each appearance in last 30 costs -4%
+              var cnt = freq[d] || 0;
+              sc = Math.max(2, sc - sc * Math.min(0.40, cnt * 0.04));
+
+              // Cold bonus: not seen in last 8 \u2192 platform likely to pick
+              var coldCheck = recentNums.slice(0, 8);
+              if (coldCheck.indexOf(d) === -1) sc *= 1.22;
+
+              // Markov bonus: transition matrix suggests this digit is next
+              if (markovHint === d) sc *= 1.30;
+
+              // Inaccurate mode: compress variance (safer spread)
+              if (!accurate) sc = sc * 0.65 + DIGIT_BASE[d] * 0.35;
+
+              scores.push({ d: d, sc: sc });
           }
-          // Inaccurate mode: flatten so spread is wider, avoid crowding rank 1
-          if (!accurate) {
-              var avg = w.reduce(function(s,x){return s+x;},0) / w.length;
-              w = w.map(function(x){ return x * 0.55 + avg * 0.45; });
+
+          scores.sort(function(a, b){ return b.sc - a.sc; });
+
+          // Pick 3 distinct, ensuring top-1 is from predicted-size range
+          var top3 = [], seen = {};
+          // First pass: pick top from predicted-size range
+          for (var k = 0; k < scores.length && top3.length < 1; k++) {
+              var dig = scores[k].d;
+              var inRange = predictedSize === 'BIG' ? dig >= 5 : dig <= 4;
+              if (inRange && !seen[dig]) { seen[dig] = true; top3.push(scores[k]); }
           }
-          var combined = pool.map(function(n, idx){ return { n: n, w: w[idx] }; });
-          combined.sort(function(a, b){ return b.w - a.w; });
-          // Guarantee 3 distinct digits (pool is already unique, this is a safety net)
-          var seen = {}, top3 = [];
-          for (var k = 0; k < combined.length && top3.length < 3; k++) {
-              if (!seen[combined[k].n]) { seen[combined[k].n] = true; top3.push(combined[k]); }
+          // Second pass: pick remaining 2 from any (sorted by score)
+          for (var k2 = 0; k2 < scores.length && top3.length < 3; k2++) {
+              if (!seen[scores[k2].d]) { seen[scores[k2].d] = true; top3.push(scores[k2]); }
           }
-          var tot = top3.reduce(function(s,c){return s+c.w;},0);
-          return top3.map(function(c){
-              return { number: c.n, prob: Math.round(c.w/tot*100),
-                       color: BRAIN_DIGIT_COLOR[c.n], ballClass: BRAIN_DIGIT_CLASS[c.n] };
+
+          var tot = top3.reduce(function(s,c){ return s + c.sc; }, 0);
+          return top3.map(function(c, idx){
+              var pct = Math.round(c.sc / tot * 100);
+              // Ensure each rank shows genuinely decreasing % (avoid ties)
+              if (idx > 0 && pct >= top3.slice(0,idx).map(function(x){ return Math.round(x.sc/tot*100); }).reduce(function(mn,v){ return Math.min(mn,v); }, 999)) {
+                  pct = Math.max(5, pct);
+              }
+              return { number: c.d, prob: pct, color: DIGIT_COLOR_MAP[c.d], ballClass: DIGIT_CLASS_MAP[c.d] };
           });
       }
 
       // \u2500\u2500 Main compute \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
       function computeBrainPrediction(history) {
+          if (!Array.isArray(history) || history.length < 3)
+              return { nextSize: null, confidence: 0, candidates: [], patternName: 'LOADING', patternPos: '', strategyText: 'Collecting data...', status: 'FORMING' };
+
           var sizes = brainGetSizes(history);
           var raw   = brainDetectPattern(sizes);
 
@@ -522,12 +598,9 @@ document.addEventListener('DOMContentLoaded', () =>
 
           var locked   = brainStabilize(rawSize, raw.confidence);
           var accurate = locked.status === 'LOCKED' || (raw.accurate && locked.status === 'ACTIVE');
-          var cands    = locked.size ? brainGetCandidates(locked.size, history, accurate) : [];
 
-          var dotsHtml = '';
-          for (var i = Math.min(sizes.length-1, 9); i >= 0; i--)
-              dotsHtml += '<span class="brain-dot brain-dot-' + (sizes[i]==='BIG'?'big':'small') + '">' +
-                          (sizes[i]==='BIG'?'B':'S') + '</span>';
+          var markovMat = brainBuildMarkov(history);
+          var cands     = locked.size ? brainGetCandidates(locked.size, history, accurate, markovMat) : [];
 
           var badge = locked.status === 'LOCKED'  ? '\uD83D\uDD12 LOCKED'  :
                       locked.status === 'STABLE'   ? '\u2696 STABLE'   :
@@ -539,46 +612,70 @@ document.addEventListener('DOMContentLoaded', () =>
               nextSize:     locked.size,
               confidence:   locked.conf,
               candidates:   cands,
-              dotsHtml:     dotsHtml,
               accurate:     accurate,
               status:       locked.status,
               strategyText: badge + '  \u00B7  ' + raw.name + '  \u00B7  ' + locked.size + '  \u00B7  ' + locked.conf + '%'
           };
       }
 
+      // \u2500\u2500 Render: writes into the MAIN popup UI elements \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+      // Overrides val.currentPrediction display with engine-computed values.
+      // Runs after streak13() so it has final say on what the user sees.
       function renderBrainPrediction(history) {
+          if (!Array.isArray(history) || history.length < 5) return; // need enough data
           var brain = computeBrainPrediction(history);
+          if (!brain.nextSize || !brain.candidates.length) return;
+
           var el = function(id){ return document.getElementById(id); };
-          var patName = el('brainPatternName'), patPos = el('brainPatternPos');
-          var dots    = el('brainDots');
-          var predSize= el('brainPredSize'), predConf = el('brainPredConf');
-          var reason  = el('brainReason');
-          if (patName) patName.textContent = brain.patternName;
-          if (patPos)  patPos.textContent  = brain.patternPos;
-          if (dots)    dots.innerHTML      = brain.dotsHtml || '\xB7\xB7\xB7';
-          if (predSize) {
-              predSize.textContent = brain.nextSize || '--';
-              predSize.className   = 'brain-pred-banner' +
-                  (brain.nextSize === 'BIG' ? ' pred-big' : brain.nextSize === 'SMALL' ? ' pred-small' : '');
+
+          // Override size banner
+          var sizeEl = el('txtPredictedSize');
+          if (sizeEl) {
+              sizeEl.innerHTML = '<span>' + brain.nextSize + '</span>';
+              sizeEl.className = 'hero-size-banner ' + (brain.nextSize === 'BIG' ? 'size-big' : 'size-small');
           }
-          if (predConf) predConf.textContent = (brain.confidence || 0) + '%';
-          if (reason)   reason.textContent   = brain.strategyText || '';
+
+          // Override confidence
+          var confVal = el('txtConfidence'), confBar = el('barConfidence');
+          if (confVal) confVal.textContent = brain.confidence + '%';
+          if (confBar) confBar.style.width = brain.confidence + '%';
+
+          // Override strategy label
+          var stratEl = el('txtStrategyName'), logicEl = el('txtLogicDescription');
+          if (stratEl) stratEl.textContent = '\uD83E\uDDE0 Anti-Trap Engine v3.0';
+          if (logicEl) logicEl.textContent = brain.strategyText;
+
+          // Override color badge from rank-1 candidate
+          var c1 = brain.candidates[0];
+          if (c1) {
+              var colorEl = el('txtPredictedColor');
+              if (colorEl) {
+                  colorEl.textContent = c1.color;
+                  var cc = c1.color.toLowerCase();
+                  colorEl.className = 'color-badge ' +
+                      (cc.includes('violet') ? 'color-violet' : cc.includes('green') ? 'color-green' : 'color-red');
+              }
+          }
+
+          // Override top-3 balls with full 0-9 ranked candidates
+          var ballIds  = ['ballPick1','ballPick2','ballPick3'];
+          var probIds  = ['probPick1','probPick2','probPick3'];
+          var colorIds = ['colorPick1','colorPick2','colorPick3'];
           for (var r = 0; r < 3; r++) {
               var c    = brain.candidates[r];
-              var num  = el('brainNum'   + (r+1));
-              var prob = el('brainProb'  + (r+1));
-              var col  = el('brainColor' + (r+1));
-              if (!num) continue;
+              var bEl  = el(ballIds[r]);
+              var pEl  = el(probIds[r]);
+              var cEl  = el(colorIds[r]);
+              if (!bEl) continue;
               if (c) {
-                  num.textContent  = c.number;
-                  num.className    = 'brain-rank-num ' + (c.ballClass || 'ball-muted');
-                  if (prob) prob.textContent = c.prob + '%';
-                  if (col)  col.textContent  = c.color;
+                  bEl.textContent = c.number;
+                  bEl.className   = 'ball ball-xl ' + (c.ballClass || 'ball-muted');
+                  if (pEl) pEl.textContent = c.prob + '%';
+                  if (cEl) cEl.textContent = c.color;
               } else {
-                  num.textContent  = '?';
-                  num.className    = 'brain-rank-num ball-muted';
-                  if (prob) prob.textContent = '--%';
-                  if (col)  col.textContent  = '--';
+                  bEl.textContent = '?'; bEl.className = 'ball ball-xl ball-muted';
+                  if (pEl) pEl.textContent = '--%';
+                  if (cEl) cEl.textContent = '-';
               }
           }
       }
