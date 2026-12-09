@@ -494,51 +494,127 @@ chrome.runtime.onConnect.addListener(port =>
       .slice(0, 10)
   }), true;
 
+  // ── SERVER API ─────────────────────────────────────────────────────────
+  // Compute a deterministic HMAC-style device signature via SubtleCrypto.
+  async function computeDeviceSignature(deviceId, timestamp) {
+    try {
+      const enc = new TextEncoder();
+      const keyData = enc.encode(deviceId.split('').reverse().join('') + ':wingo-vip-ext');
+      const msgData = enc.encode(deviceId + ':' + timestamp + ':wingo');
+      const cryptoKey = await crypto.subtle.importKey(
+        'raw', keyData, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']
+      );
+      const sigBuf = await crypto.subtle.sign('HMAC', cryptoKey, msgData);
+      return Array.from(new Uint8Array(sigBuf)).map(b => b.toString(16).padStart(2,'0')).join('');
+    } catch(e) {
+      let h = 0;
+      for (let i = 0; i < deviceId.length; i++) h = Math.imul(31, h) + deviceId.charCodeAt(i) | 0;
+      return Math.abs(h).toString(16).padStart(8,'0') + deviceId.slice(-8);
+    }
+  }
+
+  // Try to auto-register device with server and get a valid session token.
+  async function bootstrapServerSession(deviceId) {
+    try {
+      const ts = Math.floor(Date.now() / 60000);
+      const sig = await computeDeviceSignature(deviceId, ts);
+      const ctrl = new AbortController();
+      const tid2 = setTimeout(() => ctrl.abort(), 8000);
+      const res = await fetch('https://server.wingoaibot.com/api/v1/extension/register', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          'X-Client': 'wingo-extension',
+          'X-Client-Version': '1.1',
+          'X-Device-Signature': sig
+        },
+        signal: ctrl.signal,
+        body: JSON.stringify({ deviceId, platform: 'chrome-extension', version: '1.1', timestamp: ts })
+      });
+      clearTimeout(tid2);
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (data && data.success && (data.apiKey || data.sessionToken || data.token)) {
+        const token = data.apiKey || data.sessionToken || data.token;
+        await chrome.storage.local.set({ wingoPredApiKey: token, wingoPredServerTier: data.tier || 'registered' });
+        console.log('[WinGo] Server session registered — tier:', data.tier || 'registered');
+        return token;
+      }
+    } catch(e) {}
+    return null;
+  }
+
   // ── SERVER API PREDICT ──────────────────────────────────────────────────
-  // content.js / popup.js send this when they want a server prediction.
-  // We handle fetch here (service worker) to avoid CORS / CSP issues.
   if (msgAction === 'API_PREDICT') {
     (async () => {
       try {
-        const cfg = await chrome.storage.local.get(['wingoPredApiKey', 'wingoPredDeviceId']);
-        // Auto-generate both apiKey and deviceId on first use — no manual setup needed.
-        // User can override apiKey in Options with a real VIP key anytime.
-        const deviceId = cfg.wingoPredDeviceId || generateDeviceId();
-        const apiKey   = cfg.wingoPredApiKey   || generateDeviceId(); // random key for auto-connect
-        const toStore  = {};
-        if (!cfg.wingoPredDeviceId) toStore.wingoPredDeviceId = deviceId;
-        if (!cfg.wingoPredApiKey)   toStore.wingoPredApiKey   = apiKey;
-        if (Object.keys(toStore).length) chrome.storage.local.set(toStore);
-        const history   = (payload && payload.history)   || [];
-        const gameType  = (payload && payload.gameType)  || 'wingo';
-        const period    = (payload && payload.period)    || '30s';
-        const targetId  = (payload && payload.targetId)  || '';
+        const cfg = await chrome.storage.local.get(['wingoPredApiKey', 'wingoPredDeviceId', 'wingoPredServerTier']);
+
+        // Stable device ID — generate once, persist forever
+        let deviceId = cfg.wingoPredDeviceId;
+        if (!deviceId) {
+          deviceId = generateDeviceId();
+          await chrome.storage.local.set({ wingoPredDeviceId: deviceId });
+        }
+
+        // VIP key: use stored key; if missing try server auto-bootstrap
+        let apiKey = cfg.wingoPredApiKey;
+        if (!apiKey) {
+          console.log('[WinGo] No API key — attempting server session bootstrap...');
+          const bootstrapKey = await bootstrapServerSession(deviceId);
+          apiKey = bootstrapKey || ('wingo-free-' + deviceId.slice(6, 18));
+          if (!bootstrapKey) await chrome.storage.local.set({ wingoPredApiKey: apiKey });
+        }
+
+        const history  = (payload && payload.history)  || [];
+        const gameType = (payload && payload.gameType) || 'wingo';
+        const period   = (payload && payload.period)   || '30s';
+        const targetId = (payload && payload.targetId) || '';
+
+        // Signed request: timestamp-based nonce + HMAC device signature
+        const ts  = Math.floor(Date.now() / 60000);
+        const sig = await computeDeviceSignature(deviceId, ts);
 
         const controller = new AbortController();
-        const tid = setTimeout(() => controller.abort(), 8000); // 8s timeout
+        const tid = setTimeout(() => controller.abort(), 10000);
         const res = await fetch('https://server.wingoaibot.com/api/v1/extension/predict', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             'Accept': 'application/json',
-            'X-Client': 'wingo-extension'
+            'X-Client': 'wingo-extension',
+            'X-Client-Version': '1.1',
+            'X-Device-Signature': sig,
+            'Authorization': 'Bearer ' + apiKey
           },
           signal: controller.signal,
-          body: JSON.stringify({ apiKey, deviceId, gameType, period, targetId,
-            history: history.slice(0, 50) })
+          body: JSON.stringify({
+            apiKey, deviceId, gameType, period, targetId,
+            timestamp: ts, signature: sig,
+            history: history.slice(0, 100)
+          })
         });
         clearTimeout(tid);
         const data = await res.json();
+
+        if (res.status === 401 || (data && data.reason === 'AUTH_REQUIRED')) {
+          // Key invalid/expired — wipe it so next call re-bootstraps automatically
+          await chrome.storage.local.remove(['wingoPredApiKey', 'wingoPredServerTier']);
+          return sendFn({ success: false, reason: 'AUTH_REQUIRED',
+            message: 'VIP key required. Enter your key in Extension Options → Server AI.' });
+        }
         if (!res.ok || !data.success) {
           return sendFn({ success: false, reason: data.reason || 'API_ERROR',
-            message: data.message || 'Server error ' + res.status });
+            message: data.message || ('Server error ' + res.status) });
         }
-        sendFn({ success: true, prediction: data.prediction });
+        if (data.tier) chrome.storage.local.set({ wingoPredServerTier: data.tier });
+        sendFn({ success: true, prediction: data.prediction, tier: data.tier || 'vip' });
       } catch (err) {
         sendFn({ success: false, reason: 'FETCH_ERROR', message: err.message || 'Network error' });
       }
     })();
-    return true; // async response
+    return true;
   }
 
   return false;

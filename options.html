@@ -45,18 +45,25 @@
             <!-- 0. SERVER AI API KEY -->
             <section id="section-api" class="settings-section">
                 <h3 class="section-heading"><span>🌐</span> Server AI — VIP Access Key</h3>
+                <!-- Server status banner -->
+                <div id="srvStatusBanner" style="display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:8px;margin-bottom:12px;background:rgba(99,102,241,0.08);border:1px solid rgba(99,102,241,0.25);">
+                    <span id="srvStatusDot" style="width:10px;height:10px;border-radius:50%;background:#64748B;flex-shrink:0;"></span>
+                    <span id="srvStatusText" style="font-size:13px;color:#94A3B8;">Checking server connection…</span>
+                    <span id="srvTierBadge" style="display:none;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:700;background:#F59E0B22;color:#F59E0B;border:1px solid #F59E0B55;margin-left:auto;">👑 VIP</span>
+                </div>
                 <div class="settings-card">
                     <div class="setting-row">
                         <div class="setting-info">
                             <label for="optApiKey">VIP Access Key</label>
-                            <p>Auto-generated on first use and stored on this device. You can paste a real VIP key here to upgrade your server quota.</p>
+                            <p>Paste your VIP key here for high-accuracy Server AI predictions. Without a key the extension uses local AI only. Get a key at <strong>wingoaibot.com</strong>.</p>
                         </div>
                         <div class="setting-control" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                             <input type="text" id="optApiKey" class="form-input"
-                                   placeholder="Auto-generated on first API call…"
-                                   style="font-family:monospace;letter-spacing:1px;width:220px;" autocomplete="off">
-                            <button id="btnSaveApiKey" class="btn-primary" style="padding:7px 14px;font-size:12px;">Save Key</button>
-                            <span id="apiKeySaved" style="color:#10B981;font-size:12px;display:none;">✓ Saved</span>
+                                   placeholder="Paste VIP key here…"
+                                   style="font-family:monospace;letter-spacing:1px;width:240px;" autocomplete="off">
+                            <button id="btnSaveApiKey" class="btn-primary" style="padding:7px 14px;font-size:12px;">Save &amp; Activate</button>
+                            <button id="btnTestApiKey" class="btn-secondary" style="padding:7px 14px;font-size:12px;">Test Key</button>
+                            <span id="apiKeySaved" style="color:#10B981;font-size:12px;display:none;">✓ Activated</span>
                         </div>
                     </div>
                     <div class="setting-row" style="padding-top:4px;">

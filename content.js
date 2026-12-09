@@ -1790,8 +1790,9 @@
     var _apiPredPeriod  = '';     // period the last good prediction was for
     var _apiPending     = false;
     var _apiLastFetch   = 0;
-    var _apiStatus      = 'idle'; // 'idle'|'loading'|'ok'|'error'
+    var _apiStatus      = 'idle'; // 'idle'|'loading'|'ok'|'error'|'auth_required'
     var _apiSuccessCount= 0;      // total successful calls this session
+    var _apiTier        = '';     // server tier: 'vip'|'registered'|''
 
     // Send history to background → fetch server prediction every game cycle.
     // Throttle = 4s so a fresh call goes out every round (30s cycle has plenty of room).
@@ -1826,7 +1827,10 @@
                     _apiPred       = resp.prediction; // persist — never wiped on error
                     _apiPredPeriod = targetId || '';
                     _apiStatus     = 'ok';
+                    _apiTier       = resp.tier || 'vip';
                     _apiSuccessCount++;
+                } else if (resp && resp.reason === 'AUTH_REQUIRED') {
+                    _apiStatus = 'auth_required'; // keep _apiPred; show key-needed message
                 } else {
                     _apiStatus = 'error'; // keep _apiPred from last good call
                 }
@@ -2185,10 +2189,13 @@
             }
         }
 
-        // Source label shown in footnote
+        // Source label: show tier when available
+        var _tierBadge = (_apiTier === 'vip') ? ' 👑 VIP' : (_apiTier === 'registered' ? ' ✓' : '');
         var _srvLabel = usingServer
-            ? (_apiStatus === 'ok' ? '🌐 SERVER AI' : '🌐 SERVER AI ✓')
-            : (_apiStatus === 'loading' ? '📡 Connecting...' : '🧠 LOCAL AI');
+            ? ('🌐 SERVER AI' + _tierBadge)
+            : (_apiStatus === 'auth_required' ? '🔑 VIP Key needed → Options'
+            : (_apiStatus === 'loading'       ? '📡 Connecting to Server...'
+            :                                   '🧠 LOCAL AI'));
 
         // ── Smart Money Signal Strength ──
         var consensusCount = det.consensusCount || 0;
@@ -2217,16 +2224,20 @@
             accurate = true;
         }
 
-        // ── SIZE GATE: show prediction when signal ≥ 85% OR server is driving ──
-        // Server prediction bypasses the confidence gate — it has its own AI confidence.
-        if (!usingServer && locked.conf < 85) {
+        // ── SIZE GATE ────────────────────────────────────────────────────────
+        // Server prediction bypasses local gate — server AI has its own confidence.
+        // Local-only gate raised to 90% for stricter signal quality.
+        var localGate = 90;
+        if (!usingServer && locked.conf < localGate) {
             var elFH2 = document.getElementById('hudForecastSize');
             if (elFH2) { elFH2.textContent = 'WAIT'; elFH2.className = 'hud-forecast-size hud-size-pending'; }
             var elFtH2 = document.getElementById('hudStrategyFootnote');
-            var waitInfo = _apiStatus === 'loading'
-                ? '📡 Server fetching...'
-                : (locked.conf >= 75 ? '📶 Building signal — ' + locked.conf + '%'
-                                     : '📡 Analysing pattern — ' + locked.conf + '%');
+            var waitInfo = _apiStatus === 'auth_required'
+                ? '🔑 Add VIP key in Options for Server AI predictions'
+                : (_apiStatus === 'loading'
+                    ? '📡 Connecting to Server AI...'
+                    : (locked.conf >= 80 ? '📶 Building signal — ' + locked.conf + '%'
+                                         : '📡 Analysing pattern — ' + locked.conf + '%'));
             if (elFtH2) elFtH2.textContent = waitInfo;
             var elCfH2 = document.getElementById('hudConfidence');
             if (elCfH2) elCfH2.textContent = locked.conf + '%';

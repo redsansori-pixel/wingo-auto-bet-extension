@@ -19,24 +19,97 @@ const stake2 = {
     saveFeedback: document.getElementById('saveFeedback')
   };
 
-// ── Load & save API key ───────────────────────────────────────────────────
+// ── Server AI Key management + live status ───────────────────────────────
 (function loadApiKey() {
-    chrome.storage.local.get(['wingoPredApiKey', 'wingoPredDeviceId'], function(r) {
-        var el = document.getElementById('optApiKey');
+    function updateServerStatus(status, tier) {
+        var dot  = document.getElementById('srvStatusDot');
+        var txt  = document.getElementById('srvStatusText');
+        var badge= document.getElementById('srvTierBadge');
+        if (!dot || !txt) return;
+        if (status === 'connected') {
+            dot.style.background  = '#10B981';
+            txt.textContent = '🌐 Server AI connected';
+        } else if (status === 'auth_required') {
+            dot.style.background  = '#F59E0B';
+            txt.textContent = '🔑 VIP key required — paste your key below';
+        } else if (status === 'error') {
+            dot.style.background  = '#EF4444';
+            txt.textContent = '⚠ Server unreachable — predictions running on Local AI';
+        } else {
+            dot.style.background  = '#64748B';
+            txt.textContent = 'Checking server connection…';
+        }
+        if (badge) {
+            if (tier === 'vip') {
+                badge.style.display = 'inline';
+                badge.textContent = '👑 VIP';
+                badge.style.color = '#F59E0B';
+                badge.style.borderColor = '#F59E0B55';
+                badge.style.background = '#F59E0B22';
+            } else if (tier === 'registered') {
+                badge.style.display = 'inline';
+                badge.textContent = '✓ Registered';
+                badge.style.color = '#10B981';
+                badge.style.borderColor = '#10B98155';
+                badge.style.background = '#10B98122';
+            } else {
+                badge.style.display = 'none';
+            }
+        }
+    }
+
+    chrome.storage.local.get(['wingoPredApiKey', 'wingoPredDeviceId', 'wingoPredServerTier'], function(r) {
+        var el  = document.getElementById('optApiKey');
         var did = document.getElementById('optDeviceId');
         if (el) {
             el.value = r.wingoPredApiKey || '';
-            el.placeholder = r.wingoPredApiKey ? 'Key loaded (auto-generated)' : 'Auto-generated on first API call…';
+            el.placeholder = r.wingoPredApiKey ? 'Key loaded — replace to change' : 'Paste VIP key here…';
         }
         if (did) did.textContent = r.wingoPredDeviceId || '(generated on first API call)';
+        if (r.wingoPredApiKey) {
+            updateServerStatus('connected', r.wingoPredServerTier || '');
+        } else {
+            updateServerStatus('auth_required', '');
+        }
     });
+
+    // Save & Activate
     var btn = document.getElementById('btnSaveApiKey');
     if (btn) btn.addEventListener('click', function() {
-        var el = document.getElementById('optApiKey');
+        var el    = document.getElementById('optApiKey');
         var saved = document.getElementById('apiKeySaved');
+        var key   = el ? el.value.trim() : '';
+        // Also clear cached tier so next API call re-validates tier
+        chrome.storage.local.set({ wingoPredApiKey: key, wingoPredServerTier: '' }, function() {
+            updateServerStatus(key ? 'connected' : 'auth_required', '');
+            if (saved) { saved.style.display = 'inline'; setTimeout(function(){ saved.style.display = 'none'; }, 2500); }
+        });
+    });
+
+    // Test Key — fires a live predict call and shows result
+    var btnTest = document.getElementById('btnTestApiKey');
+    if (btnTest) btnTest.addEventListener('click', function() {
+        var el = document.getElementById('optApiKey');
         var key = el ? el.value.trim() : '';
-        chrome.storage.local.set({ wingoPredApiKey: key }, function() {
-            if (saved) { saved.style.display = 'inline'; setTimeout(function(){ saved.style.display = 'none'; }, 2000); }
+        if (!key) { updateServerStatus('auth_required', ''); return; }
+        updateServerStatus('checking', '');
+        var txt = document.getElementById('srvStatusText');
+        if (txt) txt.textContent = '⏳ Testing key with server…';
+        chrome.runtime.sendMessage({
+            action: 'API_PREDICT',
+            payload: { history: [], gameType: 'wingo', period: '30s', targetId: 'options-test' }
+        }, function(resp) {
+            if (chrome.runtime.lastError || !resp) {
+                updateServerStatus('error', ''); return;
+            }
+            if (resp.success) {
+                chrome.storage.local.set({ wingoPredServerTier: resp.tier || 'vip' });
+                updateServerStatus('connected', resp.tier || 'vip');
+            } else if (resp.reason === 'AUTH_REQUIRED') {
+                updateServerStatus('auth_required', '');
+            } else {
+                updateServerStatus('error', '');
+            }
         });
     });
 })();
