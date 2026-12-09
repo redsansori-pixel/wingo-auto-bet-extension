@@ -2193,9 +2193,8 @@
         var _tierBadge = (_apiTier === 'vip') ? ' 👑 VIP' : (_apiTier === 'registered' ? ' ✓' : '');
         var _srvLabel = usingServer
             ? ('🌐 SERVER AI' + _tierBadge)
-            : (_apiStatus === 'auth_required' ? '🔑 VIP Key needed → Options'
-            : (_apiStatus === 'loading'       ? '📡 Connecting to Server...'
-            :                                   '🧠 LOCAL AI'));
+            : (_apiStatus === 'loading' ? '📡 Connecting to Server...'
+            :                            '🧠 LOCAL AI'));
 
         // ── Smart Money Signal Strength ──
         var consensusCount = det.consensusCount || 0;
@@ -2232,12 +2231,10 @@
             var elFH2 = document.getElementById('hudForecastSize');
             if (elFH2) { elFH2.textContent = 'WAIT'; elFH2.className = 'hud-forecast-size hud-size-pending'; }
             var elFtH2 = document.getElementById('hudStrategyFootnote');
-            var waitInfo = _apiStatus === 'auth_required'
-                ? '🔑 Add VIP key in Options for Server AI predictions'
-                : (_apiStatus === 'loading'
-                    ? '📡 Connecting to Server AI...'
-                    : (locked.conf >= 80 ? '📶 Building signal — ' + locked.conf + '%'
-                                         : '📡 Analysing pattern — ' + locked.conf + '%'));
+            var waitInfo = _apiStatus === 'loading'
+                ? '📡 Connecting to Server AI...'
+                : (locked.conf >= 80 ? '📶 Building signal — ' + locked.conf + '%'
+                                     : '📡 Analysing pattern — ' + locked.conf + '%');
             if (elFtH2) elFtH2.textContent = waitInfo;
             var elCfH2 = document.getElementById('hudConfidence');
             if (elCfH2) elCfH2.textContent = locked.conf + '%';

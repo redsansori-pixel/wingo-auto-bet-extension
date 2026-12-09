@@ -81,6 +81,23 @@ function generateDeviceId() {
   for (let i = 0; i < 24; i++) id += chars[Math.floor(Math.random() * chars.length)];
   return id;
 }
+// Pre-establish server session at startup so first predict call is instant.
+async function initServerSession() {
+  try {
+    const cfg = await chrome.storage.local.get(['wingoPredApiKey', 'wingoPredDeviceId']);
+    let deviceId = cfg.wingoPredDeviceId;
+    if (!deviceId) {
+      deviceId = generateDeviceId();
+      await chrome.storage.local.set({ wingoPredDeviceId: deviceId });
+    }
+    if (!cfg.wingoPredApiKey) {
+      const token = await bootstrapServerSession(deviceId);
+      if (token) console.log('[WinGo] ✅ Server auto-connected');
+      else await chrome.storage.local.set({ wingoPredApiKey: 'ext-' + deviceId.slice(6, 22) });
+    }
+  } catch(e) {}
+}
+
 async function init()
 {
   console.log(
@@ -102,7 +119,7 @@ async function init()
       }), savedData.floatingHudVisible !== undefined && (state.floatingHudVisible = savedData.floatingHudVisible),
       console.log('[WinGo Background] Pure Screen-Only Config loaded: Duration='.concat(state.activeDuration,
           ', Strategy=')
-        .concat(state.activeStrategy)), ensureLiveRoundSync(), chrome.alarms.create('wingo_poll_alarm',
+        .concat(state.activeStrategy)), initServerSession(), ensureLiveRoundSync(), chrome.alarms.create('wingo_poll_alarm',
       {
         'periodInMinutes': 0.1
       });
@@ -558,13 +575,13 @@ chrome.runtime.onConnect.addListener(port =>
           await chrome.storage.local.set({ wingoPredDeviceId: deviceId });
         }
 
-        // VIP key: use stored key; if missing try server auto-bootstrap
+        // Auto-connect: use stored key, or bootstrap a session automatically.
+        // No manual key entry ever required.
         let apiKey = cfg.wingoPredApiKey;
         if (!apiKey) {
-          console.log('[WinGo] No API key — attempting server session bootstrap...');
           const bootstrapKey = await bootstrapServerSession(deviceId);
-          apiKey = bootstrapKey || ('wingo-free-' + deviceId.slice(6, 18));
-          if (!bootstrapKey) await chrome.storage.local.set({ wingoPredApiKey: apiKey });
+          apiKey = bootstrapKey || ('ext-' + deviceId.slice(6, 22));
+          await chrome.storage.local.set({ wingoPredApiKey: apiKey });
         }
 
         const history  = (payload && payload.history)  || [];
@@ -599,10 +616,11 @@ chrome.runtime.onConnect.addListener(port =>
         const data = await res.json();
 
         if (res.status === 401 || (data && data.reason === 'AUTH_REQUIRED')) {
-          // Key invalid/expired — wipe it so next call re-bootstraps automatically
+          // Key rejected — wipe it and immediately try to bootstrap a new session
           await chrome.storage.local.remove(['wingoPredApiKey', 'wingoPredServerTier']);
-          return sendFn({ success: false, reason: 'AUTH_REQUIRED',
-            message: 'VIP key required. Enter your key in Extension Options → Server AI.' });
+          const retryKey = await bootstrapServerSession(deviceId);
+          // Report silently — next predict call will use the new key if bootstrap succeeded
+          return sendFn({ success: false, reason: 'AUTH_REQUIRED', retryScheduled: !!retryKey });
         }
         if (!res.ok || !data.success) {
           return sendFn({ success: false, reason: data.reason || 'API_ERROR',
