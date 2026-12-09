@@ -22,6 +22,7 @@
             </div>
 
             <nav class="sidebar-nav">
+                <a href="#section-api" class="nav-item">🌐 Server AI Key</a>
                 <a href="#section-general" class="nav-item active">⚙️ General & Feed</a>
                 <a href="#section-strategy" class="nav-item">🧠 Algorithm Tuning</a>
                 <a href="#section-hud" class="nav-item">📊 Floating HUD</a>
@@ -40,6 +41,35 @@
                 <h2>Preferences & Engine Configuration</h2>
                 <p>Customize live sequence polling, algorithmic consensus, floating analytical HUD, and simulation ledger.</p>
             </header>
+
+            <!-- 0. SERVER AI API KEY -->
+            <section id="section-api" class="settings-section">
+                <h3 class="section-heading"><span>🌐</span> Server AI — VIP Access Key</h3>
+                <div class="settings-card">
+                    <div class="setting-row">
+                        <div class="setting-info">
+                            <label for="optApiKey">VIP Access Key</label>
+                            <p>Your key from <strong>server.wingoaibot.com</strong>. Leave blank to use local AI only. The key is stored only on this device.</p>
+                        </div>
+                        <div class="setting-control" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                            <input type="password" id="optApiKey" class="form-input"
+                                   placeholder="Paste your VIP key here…"
+                                   style="font-family:monospace;letter-spacing:1px;width:220px;" autocomplete="off">
+                            <button id="btnSaveApiKey" class="btn-primary" style="padding:7px 14px;font-size:12px;">Save Key</button>
+                            <span id="apiKeySaved" style="color:#10B981;font-size:12px;display:none;">✓ Saved</span>
+                        </div>
+                    </div>
+                    <div class="setting-row" style="padding-top:4px;">
+                        <div class="setting-info">
+                            <label>Device ID</label>
+                            <p>Auto-generated fingerprint sent with each request so the server can validate your subscription.</p>
+                        </div>
+                        <div class="setting-control">
+                            <code id="optDeviceId" style="font-size:11px;color:#818CF8;word-break:break-all;">Loading…</code>
+                        </div>
+                    </div>
+                </div>
+            </section>
 
             <!-- 1. GENERAL & FEED -->
             <section id="section-general" class="settings-section">

@@ -1781,9 +1781,48 @@
     var HUD_DIGIT_COLOR = ['V+Red','Grn','Red','Grn','Red','V+Grn','Red','Grn','Red','Grn'];
     var _hudLockBuf = [], _hudLastSize = null, _hudAccWins = [];
     var _hudHitLog  = []; // rolling hit/miss log for real accuracy calibration (max 30)
-    var _hudLastRemainingSeconds = 999;  // updated by HUD countdown tick
-    var _hudLastBrainPred = null;        // last Safe-Gate-approved prediction (for result matching)
-    var _hudLastSettledPeriod = null;    // last result-matched period (avoid double-match)
+    var _hudLastRemainingSeconds = 999;
+    var _hudLastBrainPred = null;
+    var _hudLastSettledPeriod = null;
+
+    // ── Server API state ────────────────────────────────────────────────────
+    var _apiPred      = null;   // last successful server prediction
+    var _apiPending   = false;  // debounce: one request in-flight at a time
+    var _apiLastFetch = 0;      // timestamp of last fetch (throttle 8s)
+    var _apiStatus    = 'idle'; // 'idle' | 'loading' | 'ok' | 'error' | 'no_key'
+
+    // Send history to background → fetch server prediction.
+    // Uses 8-second throttle so we don't flood on every HUD tick.
+    function _apiRequestPrediction(history, gameType, period, targetId) {
+        var now = Date.now();
+        if (_apiPending || (now - _apiLastFetch) < 8000) return; // throttle
+        _apiPending  = true;
+        _apiStatus   = 'loading';
+        _apiLastFetch = now;
+        try {
+            chrome.runtime.sendMessage({
+                action: 'API_PREDICT',
+                payload: {
+                    history:  (history || []).slice(0, 50).map(function(h) {
+                        return { period: h.period, number: h.number, size: h.size, color: h.color };
+                    }),
+                    gameType: gameType || 'wingo',
+                    period:   period   || '30s',
+                    targetId: targetId || ''
+                }
+            }, function(resp) {
+                _apiPending = false;
+                if (chrome.runtime.lastError) { _apiStatus = 'error'; return; }
+                if (resp && resp.success && resp.prediction) {
+                    _apiPred   = resp.prediction;
+                    _apiStatus = 'ok';
+                } else {
+                    _apiStatus = (resp && resp.reason === 'NO_API_KEY') ? 'no_key' : 'error';
+                    if (resp && resp.reason === 'NO_API_KEY') _apiPred = null;
+                }
+            });
+        } catch(e) { _apiPending = false; _apiStatus = 'error'; }
+    }
 
     function _hudOpp(s) { return s === 'BIG' ? 'SMALL' : 'BIG'; }
 
@@ -2044,15 +2083,51 @@
 
     function updateHudBrain(history) {
         if (!Array.isArray(history)||history.length<3) return;
+
+        // ── Trigger server API fetch (async, 8s throttle) ──
+        var _activeDur = typeof activeDuration !== 'undefined' ? activeDuration : '30s';
+        var _targetId  = (history[0] && history[0].period) ? String(history[0].period) : '';
+        _apiRequestPrediction(history, 'wingo', _activeDur, _targetId);
+
         var sizes = hudBrainGetSizes(history);
         var det   = hudBrainDetect(sizes);
         var rawSize = det.nextSize || _hudOpp(sizes[0]) || 'BIG';
         if (_hudContrarian()) rawSize = _hudOpp(rawSize);
         var locked  = _hudStabilize(rawSize, det.conf);
         var accurate= locked.status==='LOCKED'||(det.accurate&&locked.status==='ACTIVE');
+
+        // ── Merge server prediction when available ──
+        // Server overrides local size + confidence; local number candidates used as fallback.
+        var usingServer = false;
+        if (_apiPred && _apiStatus === 'ok') {
+            var srvSize = (_apiPred.size === 'BIG' || _apiPred.size === 'SMALL') ? _apiPred.size : null;
+            var srvConf = (_apiPred.confidence >= 50 && _apiPred.confidence <= 99) ? _apiPred.confidence : null;
+            if (srvSize) {
+                locked  = _hudStabilize(srvSize, srvConf || locked.conf);
+                accurate = true;
+                usingServer = true;
+            }
+        }
+
         var cands   = hudBrainCandidates(locked.size, history, accurate);
 
-        // ── Smart Money Signal Strength (never blocks — always shows best prediction) ──
+        // If server gave us candidate numbers, prefer them
+        if (usingServer && _apiPred.candidates && Array.isArray(_apiPred.candidates) && _apiPred.candidates.length >= 3) {
+            var srvCands = _apiPred.candidates.slice(0, 3);
+            var rankLabelsApi = ['SURE SHOT', 'TRAIL 2', 'TRAIL 3'];
+            cands = srvCands.map(function(c, i) {
+                var n = Number(c.number !== undefined ? c.number : c.num);
+                return {
+                    num:  n,
+                    prob: c.prob || c.probability || [65,22,13][i],
+                    color: HUD_DIGIT_COLOR[n] || 'Red',
+                    rank: c.rank || rankLabelsApi[i]
+                };
+            });
+            cands.numberCertainty = 0.70; // server already computed
+        }
+
+        // ── Smart Money Signal Strength ──
         var consensusCount = det.consensusCount || 0;
         var currentRemaining = typeof _hudLastRemainingSeconds !== 'undefined' ? _hudLastRemainingSeconds : 999;
 
@@ -2123,10 +2198,11 @@
         var elConf = document.getElementById('hudConfidence');
         if (elConf) elConf.textContent = combinedConf + '%';
 
-        // Override strategy footnote with convergence state
-        var convMode = cands[0] && cands[0].converging ? '🎯 CONVERGING' : '⚡ PRECISION';
+        // Override strategy footnote with source + convergence state
+        var srcLabel = usingServer ? '🌐 SERVER AI' : (_apiStatus === 'loading' ? '📡 Fetching...' : _apiStatus === 'no_key' ? '🔑 Add API Key in Options' : '🧠 LOCAL AI');
+        var convMode = cands[0] && cands[0].converging ? '🎯 CONVERGE' : '⚡ PRECISION';
         var elFoot = document.getElementById('hudStrategyFootnote');
-        if (elFoot) elFoot.textContent = '🧠 ' + convMode + '  ·  ' + badge + '  ·  ' + det.name + '  ·  ' + combinedConf + '%';
+        if (elFoot) elFoot.textContent = srcLabel + '  ·  ' + convMode + '  ·  ' + badge + '  ·  ' + det.name + '  ·  ' + combinedConf + '%';
 
         // ── Top-3 Ranked balls: SURE SHOT #1 / TRAIL #2 / TRAIL #3 ──
         var ballIds  = ['hudBall1','hudBall2','hudBall3'];

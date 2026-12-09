@@ -75,10 +75,16 @@ let state = {
   'lastPolledTime': null,
   'isPolling': false
 };
+function generateDeviceId() {
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  let id = 'wingo-';
+  for (let i = 0; i < 24; i++) id += chars[Math.floor(Math.random() * chars.length)];
+  return id;
+}
 async function init()
 {
   console.log(
-    '[WinGo Background] 🚀 Service Worker Initializing in 100% PURE Screen-Only Mode (Zero External Network Requests)...'
+    '[WinGo Background] 🚀 Service Worker Initializing...'
     );
   try
   {
@@ -487,6 +493,51 @@ chrome.runtime.onConnect.addListener(port =>
     'history': (state.histories[state.activeDuration] || [])
       .slice(0, 10)
   }), true;
+
+  // ── SERVER API PREDICT ──────────────────────────────────────────────────
+  // content.js / popup.js send this when they want a server prediction.
+  // We handle fetch here (service worker) to avoid CORS / CSP issues.
+  if (msgAction === 'API_PREDICT') {
+    (async () => {
+      try {
+        const cfg = await chrome.storage.local.get(['wingoPredApiKey', 'wingoPredDeviceId']);
+        const apiKey  = cfg.wingoPredApiKey  || '';
+        const deviceId = cfg.wingoPredDeviceId || generateDeviceId();
+        if (!cfg.wingoPredDeviceId) {
+          chrome.storage.local.set({ wingoPredDeviceId: deviceId });
+        }
+        if (!apiKey) {
+          return sendFn({ success: false, reason: 'NO_API_KEY',
+            message: 'Enter your VIP Access Key in extension options.' });
+        }
+        const history   = (payload && payload.history)   || [];
+        const gameType  = (payload && payload.gameType)  || 'wingo';
+        const period    = (payload && payload.period)    || '30s';
+        const targetId  = (payload && payload.targetId)  || '';
+
+        const controller = new AbortController();
+        const tid = setTimeout(() => controller.abort(), 5000); // 5s timeout
+        const res = await fetch('https://server.wingoaibot.com/api/v1/extension/predict', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({ apiKey, deviceId, gameType, period, targetId,
+            history: history.slice(0, 50) })
+        });
+        clearTimeout(tid);
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          return sendFn({ success: false, reason: data.reason || 'API_ERROR',
+            message: data.message || 'Server error ' + res.status });
+        }
+        sendFn({ success: true, prediction: data.prediction });
+      } catch (err) {
+        sendFn({ success: false, reason: 'FETCH_ERROR', message: err.message || 'Network error' });
+      }
+    })();
+    return true; // async response
+  }
+
   return false;
 }), chrome.alarms.onAlarm.addListener(port2 =>
 {

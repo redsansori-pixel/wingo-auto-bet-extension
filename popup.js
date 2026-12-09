@@ -286,10 +286,47 @@
       var BRAIN_DIGIT_CLASS  = ['ball-dual-green','ball-green','ball-red','ball-green','ball-red',
                                  'ball-dual-green','ball-red','ball-green','ball-red','ball-green'];
 
-      // --- persistent stability state (survives re-renders in same popup session) ---
-      var _brainLockBuf  = [];   // last 7 raw predicted sizes for oscillation detection
-      var _brainAccWins  = [];   // last 20 boolean win flags from evaluationLog
-      var _brainLastSize = null; // last committed prediction size
+      // --- persistent stability state ---
+      var _brainLockBuf  = [];
+      var _brainAccWins  = [];
+      var _brainLastSize = null;
+
+      // ── Popup API state ────────────────────────────────────────────────────
+      var _popApiPred    = null;   // last server prediction
+      var _popApiPending = false;
+      var _popApiLast    = 0;
+      var _popApiStatus  = 'idle'; // 'idle'|'loading'|'ok'|'error'|'no_key'
+
+      function popRequestApi(history, period, targetId) {
+          var now = Date.now();
+          if (_popApiPending || (now - _popApiLast) < 8000) return;
+          _popApiPending = true;
+          _popApiStatus  = 'loading';
+          _popApiLast    = now;
+          try {
+              chrome.runtime.sendMessage({
+                  action: 'API_PREDICT',
+                  payload: {
+                      history:  (history||[]).slice(0,50).map(function(h){
+                          return {period:h.period,number:h.number,size:h.size,color:h.color};
+                      }),
+                      gameType: 'wingo',
+                      period:   period   || '30s',
+                      targetId: targetId || ''
+                  }
+              }, function(resp) {
+                  _popApiPending = false;
+                  if (chrome.runtime.lastError) { _popApiStatus = 'error'; return; }
+                  if (resp && resp.success && resp.prediction) {
+                      _popApiPred   = resp.prediction;
+                      _popApiStatus = 'ok';
+                  } else {
+                      _popApiStatus = (resp && resp.reason === 'NO_API_KEY') ? 'no_key' : 'error';
+                      if (_popApiStatus === 'no_key') _popApiPred = null;
+                  }
+              });
+          } catch(e) { _popApiPending = false; _popApiStatus = 'error'; }
+      }
 
       // \u2500\u2500 Layer 0: helpers \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
       function brainGetSizes(history) {
@@ -632,6 +669,11 @@
           if (!Array.isArray(history) || history.length < 3)
               return { nextSize: null, confidence: 0, candidates: [], patternName: 'LOADING', patternPos: '', strategyText: 'Collecting data...', status: 'FORMING' };
 
+          // \u2500\u2500 Trigger server API fetch (async) \u2500\u2500
+          var _dur2    = (val && val.activeDuration) ? val.activeDuration : '30s';
+          var _tid2    = (history[0] && history[0].period) ? String(history[0].period) : '';
+          popRequestApi(history, _dur2, _tid2);
+
           var sizes = brainGetSizes(history);
           var raw   = brainDetectPattern(sizes);
 
@@ -646,8 +688,38 @@
           var locked   = brainStabilize(rawSize, raw.confidence);
           var accurate = locked.status === 'LOCKED' || (raw.accurate && locked.status === 'ACTIVE');
 
+          // \u2500\u2500 Merge server prediction when available \u2500\u2500
+          var usingServer2 = false;
+          if (_popApiPred && _popApiStatus === 'ok') {
+              var s2 = (_popApiPred.size === 'BIG' || _popApiPred.size === 'SMALL') ? _popApiPred.size : null;
+              var c2 = (_popApiPred.confidence >= 50 && _popApiPred.confidence <= 99) ? _popApiPred.confidence : null;
+              if (s2) {
+                  locked   = brainStabilize(s2, c2 || locked.conf);
+                  accurate = true;
+                  usingServer2 = true;
+              }
+          }
+
           var markovMat = brainBuildMarkov(history);
           var cands     = locked.size ? brainGetCandidates(locked.size, history, accurate, markovMat) : [];
+
+          // If server gave us ranked candidates, use them
+          if (usingServer2 && _popApiPred.candidates && Array.isArray(_popApiPred.candidates) && _popApiPred.candidates.length >= 3) {
+              var sc2 = _popApiPred.candidates.slice(0, 3);
+              var rl2 = ['SURE SHOT','TRAIL 2','TRAIL 3'];
+              cands = sc2.map(function(c, i) {
+                  var n = Number(c.number !== undefined ? c.number : c.num);
+                  return { number: n, prob: c.prob||c.probability||[65,22,13][i],
+                           color: DIGIT_COLOR_MAP[n]||'Red', ballClass: DIGIT_CLASS_MAP[n]||'ball-red',
+                           rank: c.rank||rl2[i], converging: false };
+              });
+              cands.numberCertainty = 0.70;
+          }
+
+          var srcLabel2 = usingServer2 ? '\uD83C\uDF10 SERVER AI'
+                        : _popApiStatus === 'loading' ? '\uD83D\uDCE1 Fetching...'
+                        : _popApiStatus === 'no_key'  ? '\uD83D\uDD11 Set API Key in Options'
+                        : '\uD83E\uDDE0 LOCAL AI';
 
           var badge = locked.status === 'LOCKED'  ? '\uD83D\uDD12 LOCKED'  :
                       locked.status === 'STABLE'   ? '\u2696 STABLE'   :
@@ -658,12 +730,14 @@
               patternPos:       raw.posStr,
               nextSize:         locked.size,
               confidence:       locked.conf,
-              combinedConf:     locked.conf, // shown as-is; popup gets calibrated value from storage hitLog
+              combinedConf:     locked.conf,
+              sourceLabel:      srcLabel2,
+              usingServer:      usingServer2,
               candidates:       cands,
               accurate:         accurate,
               status:           locked.status,
               consensusCount:   raw.consensusCount || 0,
-              strategyText:     badge + '  \u00B7  ' + raw.name + '  \u00B7  ' + locked.size + '  \u00B7  ' + locked.conf + '%'
+              strategyText:     srcLabel2 + '  \u00B7  ' + badge + '  \u00B7  ' + raw.name + '  \u00B7  ' + locked.conf + '%'
           };
       }
 

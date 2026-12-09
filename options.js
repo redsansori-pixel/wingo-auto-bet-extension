@@ -19,6 +19,25 @@ const stake2 = {
     saveFeedback: document.getElementById('saveFeedback')
   };
 
+// ── Load & save API key ───────────────────────────────────────────────────
+(function loadApiKey() {
+    chrome.storage.local.get(['wingoPredApiKey', 'wingoPredDeviceId'], function(r) {
+        var el = document.getElementById('optApiKey');
+        var did = document.getElementById('optDeviceId');
+        if (el && r.wingoPredApiKey) el.value = r.wingoPredApiKey;
+        if (did) did.textContent = r.wingoPredDeviceId || '(generated on first use)';
+    });
+    var btn = document.getElementById('btnSaveApiKey');
+    if (btn) btn.addEventListener('click', function() {
+        var el = document.getElementById('optApiKey');
+        var saved = document.getElementById('apiKeySaved');
+        var key = el ? el.value.trim() : '';
+        chrome.storage.local.set({ wingoPredApiKey: key }, function() {
+            if (saved) { saved.style.display = 'inline'; setTimeout(function(){ saved.style.display = 'none'; }, 2000); }
+        });
+    });
+})();
+
 chrome.storage.local.get(['activeDuration', 'activeStrategy', 'pollingRate', 'customApiUrl', 'dragonLockEnabled',
   'level3SwitchEnabled', 'autoShowHud', 'hudOpacity', 'cutoffSound', 'stats'
 ], stake =>
