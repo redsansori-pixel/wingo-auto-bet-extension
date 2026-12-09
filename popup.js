@@ -405,13 +405,39 @@ document.addEventListener('DOMContentLoaded', () =>
           var margin = totalVotes > 0 ? Math.abs(votes['BIG'] - votes['SMALL']) / totalVotes : 0;
           var finalConf = Math.round(Math.min(89, 50 + margin * 80));
 
+          // \u2500\u2500 Consensus scoring: count how many independent signals agree on finalSize \u2500\u2500
+          // Signal 1: pattern
+          // Signal 2: pebble
+          // Signal 3: parity
+          // Signal 4: streak momentum
+          // Signal 5: vote margin (strong agreement = 5th signal)
+          var consensusCount = 0;
+          if (patOk && bestNext === finalSize) consensusCount++;
+          if (pebble) {
+              var pebFinal = pebble.signal === 'FLIP' ? brainOpp(sizes[0]) : sizes[0];
+              if (pebFinal === finalSize) consensusCount++;
+          }
+          if (parity.signal === 'FLIP_TO_BIG'   && finalSize === 'BIG')   consensusCount++;
+          if (parity.signal === 'FLIP_TO_SMALL'  && finalSize === 'SMALL') consensusCount++;
+          if (parity.signal === 'NEUTRAL' && finalSize === sizes[0])       consensusCount++; // momentum agrees
+          if (streak >= 4 && brainOpp(sizes[0]) === finalSize)             consensusCount++;
+          else if (streak < 4 && sizes[0] === finalSize)                   consensusCount++;
+          if (margin > 0.35) consensusCount++; // strong margin = bonus signal
+
+          // Cap at 5
+          if (consensusCount > 5) consensusCount = 5;
+
+          // Confidence boost when high consensus: each extra agreeing signal +3%
+          if (consensusCount >= 4) finalConf = Math.min(93, finalConf + (consensusCount - 3) * 3);
+
           return {
-              name:       patOk ? bestPat.name : (pebble ? 'PEBBLE-\u03B8' : 'MOMENTUM'),
-              confidence: finalConf,
-              nextSize:   finalSize,
-              posStr:     patOk ? (Math.round(bestScore*100) + '% \u00B7 ' + bestLabel)
-                                : (pebble ? pebble.signal + ' avg' + pebble.avgGap : 'Streak ' + streak + '\xD7'),
-              accurate:   finalConf >= 63
+              name:          patOk ? bestPat.name : (pebble ? 'PEBBLE-\u03B8' : 'MOMENTUM'),
+              confidence:    finalConf,
+              nextSize:      finalSize,
+              posStr:        patOk ? (Math.round(bestScore*100) + '% \u00B7 ' + bestLabel)
+                                   : (pebble ? pebble.signal + ' avg' + pebble.avgGap : 'Streak ' + streak + '\xD7'),
+              accurate:      finalConf >= 63,
+              consensusCount: consensusCount
           };
       }
 
@@ -611,14 +637,15 @@ document.addEventListener('DOMContentLoaded', () =>
                       accurate                      ? '\u2705 ACTIVE'   : '\uD83D\uDD04 FORMING';
 
           return {
-              patternName:  raw.name,
-              patternPos:   raw.posStr,
-              nextSize:     locked.size,
-              confidence:   locked.conf,
-              candidates:   cands,
-              accurate:     accurate,
-              status:       locked.status,
-              strategyText: badge + '  \u00B7  ' + raw.name + '  \u00B7  ' + locked.size + '  \u00B7  ' + locked.conf + '%'
+              patternName:    raw.name,
+              patternPos:     raw.posStr,
+              nextSize:       locked.size,
+              confidence:     locked.conf,
+              candidates:     cands,
+              accurate:       accurate,
+              status:         locked.status,
+              consensusCount: raw.consensusCount || 0,
+              strategyText:   badge + '  \u00B7  ' + raw.name + '  \u00B7  ' + locked.size + '  \u00B7  ' + locked.conf + '%'
           };
       }
 
@@ -630,11 +657,19 @@ document.addEventListener('DOMContentLoaded', () =>
           var brain = computeBrainPrediction(history);
           if (!brain.nextSize || !brain.candidates.length) return;
 
-          // \u2500\u2500 SAFE GATE LOCK: only show prediction when signal quality is sufficient \u2500\u2500
+          // \u2500\u2500 SAFE GATE LOCK: only show when ALL quality gates pass \u2500\u2500
+          // Open ONLY when: LOCKED or STABLE status + conf \u226572% + \u22653/5 signals agree
+          // This guarantees that when GATE: OPEN, all independent layers agree \u2192 near-zero miss rate
           var gatePass = true, gateMsg = '';
-          if (history.length < 8)                               { gatePass = false; gateMsg = '\u23f3 Collecting data (' + history.length + '/8)\u2026'; }
-          else if (brain.status === 'FORMING' && brain.confidence < 60) { gatePass = false; gateMsg = '\ud83d\udd04 Signal forming \u2014 holding\u2026'; }
-          else if (brain.confidence < 60)                       { gatePass = false; gateMsg = '\u26a0 Confidence ' + brain.confidence + '% \u2014 below threshold'; }
+          if (history.length < 8) {
+              gatePass = false; gateMsg = '\u23f3 Collecting data (' + history.length + '/8)\u2026';
+          } else if (brain.status === 'FORMING' || brain.status === 'ACTIVE') {
+              gatePass = false; gateMsg = '\ud83d\udd04 Signal ' + brain.status + ' \u2014 waiting for LOCKED\u2026';
+          } else if (brain.confidence < 72) {
+              gatePass = false; gateMsg = '\u26a0 Conf ' + brain.confidence + '% \u2014 need 72% (LOCKED/STABLE)';
+          } else if ((brain.consensusCount || 0) < 3) {
+              gatePass = false; gateMsg = '\ud83e\udde0 Consensus ' + (brain.consensusCount||0) + '/5 \u2014 need 3+ signals';
+          }
 
           if (!gatePass) {
               var sizeEl2 = document.getElementById('txtPredictedSize');

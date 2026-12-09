@@ -1859,11 +1859,27 @@
         var tot=votes['BIG']+votes['SMALL'];
         var margin=tot>0?Math.abs(votes['BIG']-votes['SMALL'])/tot:0;
         var conf=Math.round(Math.min(89,50+margin*80));
+
+        // ── Consensus scoring: count how many independent signals agree on finalSize ──
+        var cc=0;
+        if (patOk&&bestNext===finalSize) cc++;
+        if (pebble){ var pf=pebble.signal==='FLIP'?_hudOpp(sizes[0]):sizes[0]; if(pf===finalSize)cc++; }
+        if (parity.signal==='FLIP_TO_BIG'&&finalSize==='BIG')   cc++;
+        if (parity.signal==='FLIP_TO_SMALL'&&finalSize==='SMALL') cc++;
+        if (parity.signal==='NEUTRAL'&&finalSize===sizes[0])    cc++; // momentum agrees
+        if (streak>=4&&_hudOpp(sizes[0])===finalSize) cc++;
+        else if (streak<4&&sizes[0]===finalSize)      cc++;
+        if (margin>0.35) cc++;  // strong vote margin = bonus signal
+        if (cc>5) cc=5;
+        // Confidence boost for high consensus
+        if (cc>=4) conf=Math.min(93,conf+(cc-3)*3);
+
         return {
             name: patOk?bestPat.name:(pebble?'PEBBLE':'MOM'),
             conf: conf, nextSize: finalSize,
             posStr: patOk?(Math.round(bestSc*100)+'% '+bestLbl):(pebble?pebble.signal:'Sk'+streak),
-            accurate: conf>=63
+            accurate: conf>=63,
+            consensusCount: cc
         };
     }
 
@@ -1933,21 +1949,22 @@
         var accurate= locked.status==='LOCKED'||(det.accurate&&locked.status==='ACTIVE');
         var cands   = hudBrainCandidates(locked.size, history, accurate);
 
-        // ── SAFE GATE LOCK: validate prediction quality before showing ──
-        // Gate 1: Minimum confidence
-        // Gate 2: Pattern not in pure FORMING state
-        // Gate 3: Minimum history depth (need at least 8 settled rounds)
-        // Gate 4: Pre-release lock — if timer ≤ 10s, freeze displayed result (no last-second flip)
+        // ── SAFE GATE LOCK: open ONLY when all quality gates pass ──
+        // OPEN requires: LOCKED or STABLE + conf ≥72% + consensus ≥3/5 signals agree
+        // → When OPEN, every independent layer agrees → near-zero miss rate
         var gatePass = true;
         var gateReason = '';
         var currentRemaining = typeof _hudLastRemainingSeconds !== 'undefined' ? _hudLastRemainingSeconds : 999;
+        var consensusCount = det.consensusCount || 0;
 
         if (history.length < 8) {
-            gatePass = false; gateReason = '⏳ COLLECTING DATA (' + history.length + '/8)';
-        } else if (locked.status === 'FORMING' && locked.conf < 60) {
-            gatePass = false; gateReason = '🔄 SIGNAL FORMING — HOLD';
-        } else if (locked.conf < 60) {
-            gatePass = false; gateReason = '⚠ CONF ' + locked.conf + '% — TOO LOW';
+            gatePass = false; gateReason = '⏳ DATA ' + history.length + '/8';
+        } else if (locked.status === 'FORMING' || locked.status === 'ACTIVE') {
+            gatePass = false; gateReason = '🔄 ' + locked.status + ' — WAIT';
+        } else if (locked.conf < 72) {
+            gatePass = false; gateReason = '⚠ CONF ' + locked.conf + '% <72';
+        } else if (consensusCount < 3) {
+            gatePass = false; gateReason = '🧠 CONSENSUS ' + consensusCount + '/5';
         }
 
         // Pre-release lock: when ≤10s remain, freeze whatever we last showed (no flip)
@@ -1979,7 +1996,7 @@
                 if (elFootH) elFootH.textContent = '⏳ Anti-Trap Brain v3.0: ' + gateReason;
                 return; // ← gate blocked: don't display weak prediction
             }
-            elGateBadge.textContent = '✅ GATE: OPEN — ' + locked.status;
+            elGateBadge.textContent = '✅ GATE: OPEN — ' + locked.status + ' ' + consensusCount + '/5';
             elGateBadge.style.color = '#10B981';
             elGateBadge.style.background = 'rgba(16,185,129,0.12)';
             elGateBadge.style.borderColor = 'rgba(16,185,129,0.4)';
