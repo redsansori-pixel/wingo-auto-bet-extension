@@ -626,9 +626,27 @@ document.addEventListener('DOMContentLoaded', () =>
       // Overrides val.currentPrediction display with engine-computed values.
       // Runs after streak13() so it has final say on what the user sees.
       function renderBrainPrediction(history) {
-          if (!Array.isArray(history) || history.length < 5) return; // need enough data
+          if (!Array.isArray(history) || history.length < 5) return;
           var brain = computeBrainPrediction(history);
           if (!brain.nextSize || !brain.candidates.length) return;
+
+          // \u2500\u2500 SAFE GATE LOCK: only show prediction when signal quality is sufficient \u2500\u2500
+          var gatePass = true, gateMsg = '';
+          if (history.length < 8)                               { gatePass = false; gateMsg = '\u23f3 Collecting data (' + history.length + '/8)\u2026'; }
+          else if (brain.status === 'FORMING' && brain.confidence < 60) { gatePass = false; gateMsg = '\ud83d\udd04 Signal forming \u2014 holding\u2026'; }
+          else if (brain.confidence < 60)                       { gatePass = false; gateMsg = '\u26a0 Confidence ' + brain.confidence + '% \u2014 below threshold'; }
+
+          if (!gatePass) {
+              var sizeEl2 = document.getElementById('txtPredictedSize');
+              if (sizeEl2) { sizeEl2.innerHTML = '<span>COMPUTING</span>'; sizeEl2.className = 'hero-size-banner size-pending'; }
+              var stratEl2 = document.getElementById('txtStrategyName'), logicEl2 = document.getElementById('txtLogicDescription');
+              if (stratEl2) stratEl2.textContent = '\ud83d\udd12 Anti-Trap Brain \u2014 Safe Gate';
+              if (logicEl2) logicEl2.textContent = gateMsg;
+              var confVal2 = document.getElementById('txtConfidence'), confBar2 = document.getElementById('barConfidence');
+              if (confVal2) confVal2.textContent = brain.confidence + '%';
+              if (confBar2) confBar2.style.width = brain.confidence + '%';
+              return; // gate blocked
+          }
 
           var el = function(id){ return document.getElementById(id); };
 

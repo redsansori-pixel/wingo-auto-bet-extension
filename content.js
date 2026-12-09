@@ -727,6 +727,12 @@
                 <div class="hud-strategy-footnote" id="hudStrategyFootnote">
                     🧠 Smart AI Adaptive Brain v2.0: Calibrating live consensus...
                 </div>
+
+                <!-- Safe Gate Status + Last Result Match -->
+                <div id="hudGateRow" style="display:flex;align-items:center;justify-content:space-between;padding:4px 8px 2px;gap:6px;font-size:10px;font-weight:800;letter-spacing:0.4px;">
+                    <span id="hudGateBadge" style="background:rgba(99,102,241,0.18);color:#818CF8;border:1px solid rgba(99,102,241,0.4);border-radius:4px;padding:2px 7px;">🔒 GATE: COMPUTING</span>
+                    <span id="hudLastResult" style="color:#64748B;">— LAST: —</span>
+                </div>
                 <!-- Auto-Bet Control Panel -->
                 <div class="hud-autobet-section">
                     <div class="hud-autobet-header">
@@ -1774,6 +1780,9 @@
     ];
     var HUD_DIGIT_COLOR = ['V+Red','Grn','Red','Grn','Red','V+Grn','Red','Grn','Red','Grn'];
     var _hudLockBuf = [], _hudLastSize = null, _hudAccWins = [];
+    var _hudLastRemainingSeconds = 999;  // updated by HUD countdown tick
+    var _hudLastBrainPred = null;        // last Safe-Gate-approved prediction (for result matching)
+    var _hudLastSettledPeriod = null;    // last result-matched period (avoid double-match)
 
     function _hudOpp(s) { return s === 'BIG' ? 'SMALL' : 'BIG'; }
 
@@ -1924,7 +1933,59 @@
         var accurate= locked.status==='LOCKED'||(det.accurate&&locked.status==='ACTIVE');
         var cands   = hudBrainCandidates(locked.size, history, accurate);
 
-        // ── Unified Brain Result: patch HUD balls directly (same elements as updateHudUI) ──
+        // ── SAFE GATE LOCK: validate prediction quality before showing ──
+        // Gate 1: Minimum confidence
+        // Gate 2: Pattern not in pure FORMING state
+        // Gate 3: Minimum history depth (need at least 8 settled rounds)
+        // Gate 4: Pre-release lock — if timer ≤ 10s, freeze displayed result (no last-second flip)
+        var gatePass = true;
+        var gateReason = '';
+        var currentRemaining = typeof _hudLastRemainingSeconds !== 'undefined' ? _hudLastRemainingSeconds : 999;
+
+        if (history.length < 8) {
+            gatePass = false; gateReason = '⏳ COLLECTING DATA (' + history.length + '/8)';
+        } else if (locked.status === 'FORMING' && locked.conf < 60) {
+            gatePass = false; gateReason = '🔄 SIGNAL FORMING — HOLD';
+        } else if (locked.conf < 60) {
+            gatePass = false; gateReason = '⚠ CONF ' + locked.conf + '% — TOO LOW';
+        }
+
+        // Pre-release lock: when ≤10s remain, freeze whatever we last showed (no flip)
+        var isPreReleaseLocked = (currentRemaining > 0 && currentRemaining <= 10);
+        if (isPreReleaseLocked && _hudLastSize) {
+            // Keep last committed prediction; update gate badge only
+            var elGateBadge2 = document.getElementById('hudGateBadge');
+            if (elGateBadge2) {
+                elGateBadge2.textContent = '🔒 GATE: LOCKED — FINAL';
+                elGateBadge2.style.color = '#F59E0B';
+                elGateBadge2.style.background = 'rgba(245,158,11,0.18)';
+                elGateBadge2.style.borderColor = 'rgba(245,158,11,0.5)';
+            }
+            return; // ← freeze: don't update display during final seconds
+        }
+
+        // Update Safe Gate badge
+        var elGateBadge = document.getElementById('hudGateBadge');
+        if (elGateBadge) {
+            if (!gatePass) {
+                elGateBadge.textContent = '🚫 GATE: ' + gateReason;
+                elGateBadge.style.color = '#EF4444';
+                elGateBadge.style.background = 'rgba(239,68,68,0.12)';
+                elGateBadge.style.borderColor = 'rgba(239,68,68,0.4)';
+                // Show HOLD state in HUD
+                var elForecastH = document.getElementById('hudForecastSize');
+                if (elForecastH) { elForecastH.textContent = 'HOLD'; elForecastH.className = 'hud-forecast-size hud-size-pending'; }
+                var elFootH = document.getElementById('hudStrategyFootnote');
+                if (elFootH) elFootH.textContent = '⏳ Anti-Trap Brain v3.0: ' + gateReason;
+                return; // ← gate blocked: don't display weak prediction
+            }
+            elGateBadge.textContent = '✅ GATE: OPEN — ' + locked.status;
+            elGateBadge.style.color = '#10B981';
+            elGateBadge.style.background = 'rgba(16,185,129,0.12)';
+            elGateBadge.style.borderColor = 'rgba(16,185,129,0.4)';
+        }
+
+        // ── Unified Brain Result: patch HUD balls directly ──
         var badge = locked.status==='LOCKED' ? '🔒 LOCKED' : locked.status==='STABLE' ? '⚖ STABLE' : accurate ? '✅ ACTIVE' : '🔄 FORMING';
         var isBig = locked.size === 'BIG';
 
@@ -1964,6 +2025,42 @@
         }
         var elMiniBalls = document.getElementById('hudMiniBalls');
         if (elMiniBalls && cands.length>=3) elMiniBalls.textContent = '['+cands.map(function(c){return c.num;}).join(', ')+']';
+
+        // ── Track this approved prediction for result matching ──
+        var targetId = (function(){ var el = document.getElementById('hudTargetPeriod'); return el ? el.textContent : ''; })();
+        _hudLastBrainPred = { size: locked.size, cands: cands, targetId: targetId, ts: Date.now() };
+
+        // ── Result match: compare last brain prediction vs latest settled round ──
+        var elLastResult = document.getElementById('hudLastResult');
+        if (elLastResult && onScreenHistory && onScreenHistory.length > 0) {
+            var lastSettled = onScreenHistory[0];
+            var settledPeriodKey = String(lastSettled.period).slice(-8);
+            if (settledPeriodKey !== _hudLastSettledPeriod) {
+                _hudLastSettledPeriod = settledPeriodKey;
+                // Check if we have a brain pred that targeted this period
+                var actualSize   = lastSettled.size;
+                var actualNum    = lastSettled.number;
+                var actualColor  = lastSettled.colorFormatted || lastSettled.color || '';
+                // Compare: check if any of our top-3 candidates match, and if size matched
+                var sizeMatch = (_hudLastBrainPred && _hudLastBrainPred.size === actualSize);
+                var numMatch  = false;
+                if (_hudLastBrainPred && _hudLastBrainPred.cands) {
+                    for (var mx=0; mx<_hudLastBrainPred.cands.length; mx++) {
+                        if (_hudLastBrainPred.cands[mx].num === actualNum) { numMatch = true; break; }
+                    }
+                }
+                if (sizeMatch && numMatch) {
+                    elLastResult.textContent = '✅ WIN — ' + actualNum + ' (' + actualSize + ')';
+                    elLastResult.style.color = '#10B981';
+                } else if (sizeMatch) {
+                    elLastResult.textContent = '🟡 SIZE ✓ — ' + actualNum + ' (' + actualSize + ')';
+                    elLastResult.style.color = '#F59E0B';
+                } else {
+                    elLastResult.textContent = '❌ MISS — ' + actualNum + ' (' + actualSize + ')';
+                    elLastResult.style.color = '#EF4444';
+                }
+            }
+        }
 
         // ── Save unified brain result to storage so popup panel shows identical result ──
         try {
@@ -4339,6 +4436,7 @@
 
             if (elTimer) elTimer.textContent = timeStr;
             if (elMiniTimer) elMiniTimer.textContent = timeStr;
+            _hudLastRemainingSeconds = remaining; // Safe Gate reads this for pre-release lock
 
             // Determine active target period:
             const expectedCode = DURATION_GAME_CODES[dur] || '10001';
