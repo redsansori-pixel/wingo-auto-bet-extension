@@ -1792,13 +1792,19 @@
     var _apiStatus    = 'idle'; // 'idle' | 'loading' | 'ok' | 'error' | 'no_key'
 
     // Send history to background → fetch server prediction.
-    // Uses 8-second throttle so we don't flood on every HUD tick.
+    // 5-second throttle (matches server cycle). Safety timeout resets _apiPending
+    // if the service worker dies mid-request so the lock never sticks.
     function _apiRequestPrediction(history, gameType, period, targetId) {
         var now = Date.now();
-        if (_apiPending || (now - _apiLastFetch) < 8000) return; // throttle
+        if (_apiPending && (now - _apiLastFetch) < 12000) return; // stuck guard: allow retry after 12s
+        if (!_apiPending && (now - _apiLastFetch) < 5000) return; // normal throttle
         _apiPending  = true;
         _apiStatus   = 'loading';
         _apiLastFetch = now;
+        // Safety: reset pending after 10s in case callback never fires (SW terminated)
+        var _safetyTimer = setTimeout(function() {
+            if (_apiPending) { _apiPending = false; _apiStatus = 'error'; }
+        }, 10000);
         try {
             chrome.runtime.sendMessage({
                 action: 'API_PREDICT',
@@ -1811,17 +1817,24 @@
                     targetId: targetId || ''
                 }
             }, function(resp) {
+                clearTimeout(_safetyTimer);
                 _apiPending = false;
-                if (chrome.runtime.lastError) { _apiStatus = 'error'; return; }
+                if (chrome.runtime.lastError) {
+                    _apiStatus = 'error';
+                    return;
+                }
                 if (resp && resp.success && resp.prediction) {
                     _apiPred   = resp.prediction;
                     _apiStatus = 'ok';
                 } else {
-                    _apiStatus = (resp && resp.reason === 'NO_API_KEY') ? 'no_key' : 'error';
-                    if (resp && resp.reason === 'NO_API_KEY') _apiPred = null;
+                    _apiStatus = 'error';
                 }
             });
-        } catch(e) { _apiPending = false; _apiStatus = 'error'; }
+        } catch(e) {
+            clearTimeout(_safetyTimer);
+            _apiPending = false;
+            _apiStatus  = 'error';
+        }
     }
 
     function _hudOpp(s) { return s === 'BIG' ? 'SMALL' : 'BIG'; }
@@ -2238,6 +2251,9 @@
         }
 
         // ── Track prediction for result matching ──
+        // Capture the PREVIOUS cycle's prediction BEFORE overwriting — that's what was
+        // predicted for the round that is about to be evaluated below.
+        var _prevBrainPred = _hudLastBrainPred;
         var targetId = (function(){ var el = document.getElementById('hudTargetPeriod'); return el ? el.textContent : ''; })();
         _hudLastBrainPred = { size: locked.size, cands: cands, targetId: targetId, ts: Date.now() };
 
@@ -2250,17 +2266,18 @@
                 _hudLastSettledPeriod = settledPeriodKey;
                 var actualSize = lastSettled.size;
                 var actualNum  = Number(lastSettled.number);
-                var sizeMatch  = (_hudLastBrainPred && _hudLastBrainPred.size === actualSize);
+                // Use _prevBrainPred — the prediction made LAST cycle, which targeted this settled round
+                var sizeMatch  = (_prevBrainPred && _prevBrainPred.size === actualSize);
                 var hitRank    = -1; // 0=SURE SHOT, 1=TRAIL2, 2=TRAIL3
-                if (_hudLastBrainPred && _hudLastBrainPred.cands) {
-                    for (var mx=0; mx<_hudLastBrainPred.cands.length; mx++) {
-                        if (_hudLastBrainPred.cands[mx].num === actualNum) { hitRank = mx; break; }
+                if (_prevBrainPred && _prevBrainPred.cands) {
+                    for (var mx=0; mx<_prevBrainPred.cands.length; mx++) {
+                        if (_prevBrainPred.cands[mx].num === actualNum) { hitRank = mx; break; }
                     }
                 }
                 // ── Rolling hit log: track size accuracy for calibration ──
-                if (_hudLastBrainPred) {
-                    _hudHitLog.push({ hit: sizeMatch, size: actualSize, predicted: _hudLastBrainPred.size });
-                    if (_hudHitLog.length > 30) _hudHitLog.shift(); // keep last 30
+                if (_prevBrainPred) {
+                    _hudHitLog.push({ hit: sizeMatch, size: actualSize, predicted: _prevBrainPred.size });
+                    if (_hudHitLog.length > 30) _hudHitLog.shift();
                 }
                 // Compute running accuracy for display
                 var _hitCount = _hudHitLog.filter(function(r){ return r.hit; }).length;

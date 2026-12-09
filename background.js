@@ -515,10 +515,14 @@ chrome.runtime.onConnect.addListener(port =>
         const targetId  = (payload && payload.targetId)  || '';
 
         const controller = new AbortController();
-        const tid = setTimeout(() => controller.abort(), 5000); // 5s timeout
+        const tid = setTimeout(() => controller.abort(), 8000); // 8s timeout
         const res = await fetch('https://server.wingoaibot.com/api/v1/extension/predict', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+            'X-Client': 'wingo-extension'
+          },
           signal: controller.signal,
           body: JSON.stringify({ apiKey, deviceId, gameType, period, targetId,
             history: history.slice(0, 50) })

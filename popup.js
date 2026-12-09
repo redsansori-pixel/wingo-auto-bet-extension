@@ -299,10 +299,14 @@
 
       function popRequestApi(history, period, targetId) {
           var now = Date.now();
-          if (_popApiPending || (now - _popApiLast) < 8000) return;
+          if (_popApiPending && (now - _popApiLast) < 12000) return;
+          if (!_popApiPending && (now - _popApiLast) < 5000) return;
           _popApiPending = true;
           _popApiStatus  = 'loading';
           _popApiLast    = now;
+          var _t = setTimeout(function() {
+              if (_popApiPending) { _popApiPending = false; _popApiStatus = 'error'; }
+          }, 10000);
           try {
               chrome.runtime.sendMessage({
                   action: 'API_PREDICT',
@@ -315,17 +319,17 @@
                       targetId: targetId || ''
                   }
               }, function(resp) {
+                  clearTimeout(_t);
                   _popApiPending = false;
                   if (chrome.runtime.lastError) { _popApiStatus = 'error'; return; }
                   if (resp && resp.success && resp.prediction) {
                       _popApiPred   = resp.prediction;
                       _popApiStatus = 'ok';
                   } else {
-                      _popApiStatus = (resp && resp.reason === 'NO_API_KEY') ? 'no_key' : 'error';
-                      if (_popApiStatus === 'no_key') _popApiPred = null;
+                      _popApiStatus = 'error';
                   }
               });
-          } catch(e) { _popApiPending = false; _popApiStatus = 'error'; }
+          } catch(e) { clearTimeout(_t); _popApiPending = false; _popApiStatus = 'error'; }
       }
 
       // \u2500\u2500 Layer 0: helpers \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
