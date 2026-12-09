@@ -727,42 +727,6 @@
                 <div class="hud-strategy-footnote" id="hudStrategyFootnote">
                     🧠 Smart AI Adaptive Brain v2.0: Calibrating live consensus...
                 </div>
-                <!-- AI Brain Strip -->
-                <div id="hudBrainStrip" style="background:#060D1A;border:1px solid #1E3A5F;border-radius:6px;padding:6px 8px;margin-bottom:4px;font-size:10px;">
-                    <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">
-                        <span style="font-size:8px;color:#38BDF8;font-weight:800;letter-spacing:.06em;">🧠 AI BRAIN</span>
-                        <span id="hudBrainPattern" style="font-size:10px;font-weight:900;color:#F59E0B;">--</span>
-                        <span id="hudBrainPos" style="font-size:8px;color:#475569;"></span>
-                        <span style="flex:1;"></span>
-                        <span id="hudBrainDots" style="font-size:9px;letter-spacing:1px;color:#64748B;font-weight:700;"></span>
-                    </div>
-                    <div style="display:flex;align-items:center;gap:6px;margin-bottom:5px;">
-                        <span style="font-size:8px;color:#475569;font-weight:700;min-width:70px;">BRAIN SIGNAL</span>
-                        <span id="hudBrainPred" style="font-size:11px;font-weight:800;padding:2px 9px;border-radius:4px;background:#0F172A;color:#94A3B8;border:1px solid #334155;">--</span>
-                        <span id="hudBrainConf" style="font-size:10px;font-weight:700;color:#F59E0B;">--%</span>
-                        <span id="hudBrainStrat" style="font-size:8px;color:#475569;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
-                    </div>
-                    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;">
-                        <div style="text-align:center;background:#0F172A;border:1px solid #F59E0B;border-radius:4px;padding:4px 2px;">
-                            <div style="font-size:8px;color:#F59E0B;font-weight:700;">★ #1</div>
-                            <div id="hudBrainN1" style="font-size:14px;font-weight:900;color:#38BDF8;">?</div>
-                            <div id="hudBrainP1" style="font-size:8px;color:#94A3B8;">--%</div>
-                            <div id="hudBrainC1" style="font-size:7px;color:#64748B;">--</div>
-                        </div>
-                        <div style="text-align:center;background:#0F172A;border:1px solid #1E293B;border-radius:4px;padding:4px 2px;">
-                            <div style="font-size:8px;color:#94A3B8;font-weight:700;">#2</div>
-                            <div id="hudBrainN2" style="font-size:14px;font-weight:900;color:#94A3B8;">?</div>
-                            <div id="hudBrainP2" style="font-size:8px;color:#94A3B8;">--%</div>
-                            <div id="hudBrainC2" style="font-size:7px;color:#64748B;">--</div>
-                        </div>
-                        <div style="text-align:center;background:#0F172A;border:1px solid #1E293B;border-radius:4px;padding:4px 2px;">
-                            <div style="font-size:8px;color:#94A3B8;font-weight:700;">#3</div>
-                            <div id="hudBrainN3" style="font-size:14px;font-weight:900;color:#94A3B8;">?</div>
-                            <div id="hudBrainP3" style="font-size:8px;color:#94A3B8;">--%</div>
-                            <div id="hudBrainC3" style="font-size:7px;color:#64748B;">--</div>
-                        </div>
-                    </div>
-                </div>
                 <!-- Auto-Bet Control Panel -->
                 <div class="hud-autobet-section">
                     <div class="hud-autobet-header">
