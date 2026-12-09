@@ -1,4 +1,4 @@
-document.addEventListener('DOMContentLoaded', () =>
+﻿document.addEventListener('DOMContentLoaded', () =>
     {
       let val = null,
         streak = null,
@@ -530,87 +530,101 @@ document.addEventListener('DOMContentLoaded', () =>
       // 7,9,1 (Green) \u2192 popular \u2192 platform avoids.
       var DIGIT_BASE = [52, 58, 82, 65, 78, 55, 88, 52, 80, 48];
 
+      // ── NUMBER PRECISION ENGINE (popup) ──────────────────────────────────
+      // Deep Markov + cold/recency scoring. Returns top-3 with numberCertainty.
       function brainGetCandidates(predictedSize, history, accurate, markovMat) {
-          var last10 = history.slice(0, 10);
-          var last30 = history.slice(0, 30);
-          var recentNums = last10.map(function(h){ return h.number !== null && h.number !== undefined ? Number(h.number) : -1; });
-          var lastNum    = recentNums[0];
+          var nums = [];
+          for (var i = 0; i < Math.min(50, history.length); i++) {
+              var n = Number(history[i].number);
+              if (!isNaN(n) && n >= 0 && n <= 9) nums.push(n);
+          }
+          var lastNum  = nums.length > 0 ? nums[0] : -1;
+          var sizeMin  = predictedSize === 'BIG' ? 5 : 0;
+          var sizeMax  = predictedSize === 'BIG' ? 9 : 4;
 
-          // Frequency count in last 30
-          var freq = {};
-          for (var i = 0; i < last30.length; i++) {
-              var n = Number(last30[i].number);
-              if (n >= 0 && n <= 9) freq[n] = (freq[n] || 0) + 1;
+          // Full Markov transition matrix
+          var mat2 = {};
+          for (var d = 0; d < 10; d++) mat2[d] = {};
+          for (var mi = 0; mi < nums.length - 1; mi++) {
+              var from2 = nums[mi + 1], to2 = nums[mi];
+              if (!mat2[from2]) mat2[from2] = {};
+              mat2[from2][to2] = (mat2[from2][to2] || 0) + 1;
+          }
+          var markovRow2   = lastNum >= 0 ? (mat2[lastNum] || {}) : {};
+          var markovTotal2 = Object.keys(markovRow2).reduce(function(s,k){ return s + (markovRow2[k]||0); }, 0);
+
+          // Recency: rounds since each digit last appeared
+          var lastSeen2 = {};
+          for (var ri2 = 0; ri2 < nums.length; ri2++) {
+              if (!(nums[ri2] in lastSeen2)) lastSeen2[nums[ri2]] = ri2;
           }
 
-          // Markov signal
-          var markovHint = brainMarkovNext(markovMat, lastNum);
+          // Frequency in last 30
+          var freq30b = {};
+          for (var d2 = 0; d2 < 10; d2++) freq30b[d2] = 0;
+          for (var fi2 = 0; fi2 < Math.min(30, nums.length); fi2++) freq30b[nums[fi2]]++;
 
-          var scores = [];
-          for (var d = 0; d < 10; d++) {
-              var sc = DIGIT_BASE[d];
+          var allScores2 = [];
+          for (var d3 = 0; d3 < 10; d3++) {
+              if (d3 < sizeMin || d3 > sizeMax) { allScores2.push({d:d3,sc:0}); continue; }
+              var sc2 = DIGIT_BASE[d3];
+              var mCount = markovRow2[d3] || 0;
+              if (markovTotal2 > 0) sc2 += Math.round((mCount / markovTotal2) * 55);
+              var since2 = (d3 in lastSeen2) ? lastSeen2[d3] : 50;
+              if (since2 === 0)             sc2 = Math.max(1, sc2 - 40);
+              else if (since2 === 1)        sc2 = Math.max(1, sc2 - 20);
+              else if (since2 === 2)        sc2 = Math.max(1, sc2 - 10);
+              else if (since2 >= 5 && since2 <= 9)   sc2 += 20;
+              else if (since2 >= 10 && since2 <= 19) sc2 += 35;
+              else if (since2 >= 20)        sc2 += 50;
+              var fr2 = freq30b[d3];
+              if (fr2 === 0)      sc2 += 30;
+              else if (fr2 === 1) sc2 += 15;
+              else if (fr2 === 2) sc2 += 5;
+              else if (fr2 >= 5)  sc2 = Math.max(1, sc2 - 20);
+              if (d3 === lastNum) sc2 = Math.max(1, sc2 - 50);
+              allScores2.push({d: d3, sc: Math.max(1, sc2)});
+          }
 
-              // Size bias: strongly favour predicted size range
-              var inBigRange   = d >= 5;
-              var inSmallRange = d <= 4;
-              if (predictedSize === 'BIG') {
-                  sc *= inBigRange ? (accurate ? 2.4 : 2.0) : 0.35;
-              } else {
-                  sc *= inSmallRange ? (accurate ? 2.4 : 2.0) : 0.35;
+          allScores2.sort(function(a,b){ return b.sc - a.sc; });
+          var ranked2 = allScores2.filter(function(s){ return s.sc > 0; });
+          while (ranked2.length < 3) ranked2.push({d: sizeMin+1, sc:1});
+
+          var sc1b = ranked2[0].sc, sc2b = ranked2[1] ? ranked2[1].sc : 1, sc3b = ranked2[2] ? ranked2[2].sc : 1;
+          var totalSc2 = sc1b + sc2b + sc3b;
+          var certainty2 = sc1b / totalSc2;
+
+          // Convergence mode: top-1 overwhelmingly dominates
+          if (certainty2 >= 0.68) {
+              var n1b = ranked2[0].d;
+              var adj2 = [];
+              for (var ak2 = sizeMin; ak2 <= sizeMax; ak2++) {
+                  if (ak2 !== n1b) adj2.push({d: ak2, dist: Math.abs(ak2 - n1b)});
               }
-
-              // Recency penalty: position in last 10
-              var ri = recentNums.indexOf(d);
-              if (ri === 0)       sc = Math.max(2, sc - sc * 0.55); // last result: heavy penalty
-              else if (ri === 1)  sc = Math.max(2, sc - sc * 0.35);
-              else if (ri <= 3)   sc = Math.max(2, sc - sc * 0.22);
-              else if (ri <= 6)   sc = Math.max(2, sc - sc * 0.12);
-
-              // Frequency penalty: each appearance in last 30 costs -4%
-              var cnt = freq[d] || 0;
-              sc = Math.max(2, sc - sc * Math.min(0.40, cnt * 0.04));
-
-              // Cold bonus: not seen in last 8 \u2192 platform likely to pick
-              var coldCheck = recentNums.slice(0, 8);
-              if (coldCheck.indexOf(d) === -1) sc *= 1.22;
-
-              // Markov bonus: transition matrix suggests this digit is next
-              if (markovHint === d) sc *= 1.30;
-
-              // Inaccurate mode: compress variance (safer spread)
-              if (!accurate) sc = sc * 0.65 + DIGIT_BASE[d] * 0.35;
-
-              scores.push({ d: d, sc: sc });
+              adj2.sort(function(a,b){ return a.dist - b.dist; });
+              var n2b = adj2.length > 0 ? adj2[0].d : n1b;
+              var n3b = adj2.length > 1 ? adj2[1].d : n1b;
+              var res2 = [
+                  {number:n1b, prob:Math.round(certainty2*100), color:DIGIT_COLOR_MAP[n1b], ballClass:DIGIT_CLASS_MAP[n1b], rank:'SURE SHOT', converging:true},
+                  {number:n2b, prob:Math.round((1-certainty2)*0.6*100), color:DIGIT_COLOR_MAP[n2b], ballClass:DIGIT_CLASS_MAP[n2b], rank:'CONVERGE 2', converging:true},
+                  {number:n3b, prob:Math.round((1-certainty2)*0.4*100), color:DIGIT_COLOR_MAP[n3b], ballClass:DIGIT_CLASS_MAP[n3b], rank:'CONVERGE 3', converging:true}
+              ];
+              res2.numberCertainty = certainty2;
+              return res2;
           }
 
-          // ── Entropy noise layer (25% of calls): ±15% jitter to break deterministic trap-lock ──
-          if (Math.random() < 0.25) {
-              scores = scores.map(function(s){ return { d: s.d, sc: Math.max(2, s.sc * (0.85 + Math.random() * 0.30)) }; });
-          }
-          scores.sort(function(a, b){ return b.sc - a.sc; });
-
-          // Pick 3 distinct, ensuring top-1 is from predicted-size range
-          var top3 = [], seen = {};
-          // First pass: pick top from predicted-size range
-          for (var k = 0; k < scores.length && top3.length < 1; k++) {
-              var dig = scores[k].d;
-              var inRange = predictedSize === 'BIG' ? dig >= 5 : dig <= 4;
-              if (inRange && !seen[dig]) { seen[dig] = true; top3.push(scores[k]); }
-          }
-          // Second pass: pick remaining 2 from any (sorted by score)
-          for (var k2 = 0; k2 < scores.length && top3.length < 3; k2++) {
-              if (!seen[scores[k2].d]) { seen[scores[k2].d] = true; top3.push(scores[k2]); }
-          }
-
-          var tot = top3.reduce(function(s,c){ return s + c.sc; }, 0);
-          return top3.map(function(c, idx){
-              var pct = Math.round(c.sc / tot * 100);
-              // Ensure each rank shows genuinely decreasing % (avoid ties)
-              if (idx > 0 && pct >= top3.slice(0,idx).map(function(x){ return Math.round(x.sc/tot*100); }).reduce(function(mn,v){ return Math.min(mn,v); }, 999)) {
-                  pct = Math.max(5, pct);
-              }
-              return { number: c.d, prob: pct, color: DIGIT_COLOR_MAP[c.d], ballClass: DIGIT_CLASS_MAP[c.d] };
-          });
+          var p1b = Math.round(sc1b/totalSc2*100);
+          var p2b = Math.round(sc2b/totalSc2*100);
+          var p3b = Math.max(5, 100-p1b-p2b);
+          if (p1b < p2b+8) p1b = p2b+8;
+          if (p2b < 10) p2b = 10;
+          var res3 = [
+              {number:ranked2[0].d, prob:p1b, color:DIGIT_COLOR_MAP[ranked2[0].d], ballClass:DIGIT_CLASS_MAP[ranked2[0].d], rank:'SURE SHOT'},
+              {number:ranked2[1].d, prob:p2b, color:DIGIT_COLOR_MAP[ranked2[1].d], ballClass:DIGIT_CLASS_MAP[ranked2[1].d], rank:'TRAIL 2'},
+              {number:ranked2[2].d, prob:p3b, color:DIGIT_COLOR_MAP[ranked2[2].d], ballClass:DIGIT_CLASS_MAP[ranked2[2].d], rank:'TRAIL 3'}
+          ];
+          res3.numberCertainty = certainty2;
+          return res3;
       }
 
       // \u2500\u2500 Main compute \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
@@ -639,16 +653,23 @@ document.addEventListener('DOMContentLoaded', () =>
                       locked.status === 'STABLE'   ? '\u2696 STABLE'   :
                       accurate                      ? '\u2705 ACTIVE'   : '\uD83D\uDD04 FORMING';
 
+          // Combined precision score: size_conf \u00D7 number_certainty
+          var numCert3  = cands.numberCertainty || 0.33;
+          var cScale3   = Math.min(1, numCert3 / 0.60);
+          var combConf3 = Math.round(Math.min(99, locked.conf * cScale3));
+
           return {
-              patternName:    raw.name,
-              patternPos:     raw.posStr,
-              nextSize:       locked.size,
-              confidence:     locked.conf,
-              candidates:     cands,
-              accurate:       accurate,
-              status:         locked.status,
-              consensusCount: raw.consensusCount || 0,
-              strategyText:   badge + '  \u00B7  ' + raw.name + '  \u00B7  ' + locked.size + '  \u00B7  ' + locked.conf + '%'
+              patternName:      raw.name,
+              patternPos:       raw.posStr,
+              nextSize:         locked.size,
+              confidence:       locked.conf,
+              combinedConf:     combConf3,
+              numberCertainty:  numCert3,
+              candidates:       cands,
+              accurate:         accurate,
+              status:           locked.status,
+              consensusCount:   raw.consensusCount || 0,
+              strategyText:     badge + '  \u00B7  ' + raw.name + '  \u00B7  ' + locked.size + '  \u00B7  ' + combConf3 + '%'
           };
       }
 
@@ -660,25 +681,26 @@ document.addEventListener('DOMContentLoaded', () =>
           var brain = computeBrainPrediction(history);
           if (!brain.nextSize || !brain.candidates.length) return;
 
-          // \u2500\u2500 PRECISION LOCK: only show when confidence \u2265 98% (guaranteed high-accuracy window) \u2500\u2500
-          // Below 98% \u2192 show ANALYSING state; never expose a low-confidence prediction
+          // \u2500\u2500 PRECISION LOCK: combined score (size \u00d7 number certainty) must reach 98% \u2500\u2500
           var el = function(id){ return document.getElementById(id); };
-          if (brain.confidence < 98) {
+          var combConf = brain.combinedConf || brain.confidence;
+          if (combConf < 98) {
               var sEl = el('txtPredictedSize');
               if (sEl) { sEl.innerHTML = '<span>ANALYSING</span>'; sEl.className = 'hero-size-banner size-pending'; }
               var stEl = el('txtStrategyName'), lgEl = el('txtLogicDescription');
               if (stEl) stEl.textContent = '\ud83e\udde0 Anti-Trap Engine v3.0';
-              var waitMsg = brain.confidence >= 90 ? '\u26a1 Pattern converging \u2014 ' + brain.confidence + '% (need 98%)'
-                          : brain.confidence >= 75 ? '\ud83d\udcf6 Building signal \u2014 ' + brain.confidence + '% (need 98%)'
-                          :                         '\ud83d\udce1 Analysing pattern \u2014 ' + brain.confidence + '% (need 98%)';
+              var nc = brain.numberCertainty ? Math.round(brain.numberCertainty * 100) : 0;
+              var waitMsg = combConf >= 90 ? '\u26a1 Converging ' + combConf + '% \u2014 size+number need 98%'
+                          : combConf >= 75 ? '\ud83d\udcf6 Building \u2014 size ' + brain.confidence + '% \u00b7 number ' + nc + '%'
+                          :                 '\ud83d\udce1 Analysing \u2014 size ' + brain.confidence + '% \u00b7 number ' + nc + '%';
               if (lgEl) lgEl.textContent = waitMsg;
               var cEl = el('txtConfidence'), bEl = el('barConfidence');
-              if (cEl) cEl.textContent = brain.confidence + '%';
-              if (bEl) { bEl.style.width = brain.confidence + '%'; bEl.style.background = brain.confidence >= 90 ? '#818CF8' : '#64748B'; }
+              if (cEl) cEl.textContent = combConf + '%';
+              if (bEl) { bEl.style.width = combConf + '%'; bEl.style.background = combConf >= 90 ? '#818CF8' : '#64748B'; }
               return; // wait for precision window
           }
 
-          // \u2705 PRECISION LOCK OPEN \u2014 confidence \u2265 98%: render exact prediction
+          // \u2705 PRECISION LOCK OPEN \u2014 combined score >= 98%: render exact prediction
           // Override size banner
           var sizeEl = el('txtPredictedSize');
           if (sizeEl) {
@@ -686,10 +708,10 @@ document.addEventListener('DOMContentLoaded', () =>
               sizeEl.className = 'hero-size-banner ' + (brain.nextSize === 'BIG' ? 'size-big' : 'size-small');
           }
 
-          // Override confidence
+          // Override confidence — show combined precision score
           var confVal = el('txtConfidence'), confBar = el('barConfidence');
-          if (confVal) confVal.textContent = brain.confidence + '%';
-          if (confBar) confBar.style.width = brain.confidence + '%';
+          if (confVal) confVal.textContent = combConf + '%';
+          if (confBar) confBar.style.width = combConf + '%';
 
           // Override strategy label
           var stratEl = el('txtStrategyName'), logicEl = el('txtLogicDescription');

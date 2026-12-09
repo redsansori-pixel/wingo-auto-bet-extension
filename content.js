@@ -1915,97 +1915,130 @@
         return (wins/_hudAccWins.length)<0.35;
     }
 
-    // Multi-layer top-3 ranker — produces sharply differentiated SURE SHOT / TRAIL rankings
-    // Layer 1: Anti-bet base weights (platform digit bias)
-    // Layer 2: Recency penalty (avoid digits that just appeared)
-    // Layer 3: Markov frequency (digit most likely to follow last seen)
-    // Layer 4: Cold-digit bonus (least seen in last 20 rounds → platform due)
-    // Layer 5: Entropy jitter (25% calls) to escape deterministic traps
-    var HUD_DIGIT_BASE = [52, 58, 82, 65, 78, 55, 88, 52, 80, 48]; // anti-bet weights
+    // ── NUMBER PRECISION ENGINE ──────────────────────────────────────────────
+    // Builds a full Markov transition matrix + cold/recency/anti-bet scoring.
+    // Returns top-3 candidates AND a numberCertainty (0–1) that reflects how
+    // strongly the model agrees on the top-1 digit vs the rest.
+    // When top-1 dominates (certainty ≥ 0.70) → convergence mode: all 3 slots
+    // show the same or adjacent digit so every trail still targets the hit.
+    var HUD_DIGIT_BASE = [52, 58, 82, 65, 78, 55, 88, 52, 80, 48]; // platform anti-bet weights
     function hudBrainCandidates(predictedSize, history, accurate) {
-        var last5  = [], last20 = [];
-        for (var i=0;i<(history||[]).length;i++){
-            var n=Number(history[i].number);
-            if(isNaN(n)||n<0||n>9) continue;
-            if(i<5)  last5.push(n);
-            if(i<20) last20.push(n);
+        // Build digit history (up to 50 rounds for Markov depth)
+        var nums = [];
+        for (var i = 0; i < Math.min(50, (history||[]).length); i++) {
+            var n = Number(history[i].number);
+            if (!isNaN(n) && n >= 0 && n <= 9) nums.push(n);
         }
-        var lastNum = last5[0] !== undefined ? last5[0] : -1;
+        var lastNum  = nums.length > 0 ? nums[0] : -1;
+        var sizeMin  = predictedSize === 'BIG' ? 5 : 0;
+        var sizeMax  = predictedSize === 'BIG' ? 9 : 4;
 
-        // Frequency in last 20 rounds
-        var freq20={};
-        for(var d=0;d<10;d++) freq20[d]=0;
-        for(var fi=0;fi<last20.length;fi++) freq20[last20[fi]]=(freq20[last20[fi]]||0)+1;
+        // ── Layer A: Full Markov transition matrix (depth = nums.length) ──
+        // mat[from][to] = count of times 'to' followed 'from'
+        var mat = {};
+        for (var d = 0; d < 10; d++) mat[d] = {};
+        for (var mi = 0; mi < nums.length - 1; mi++) {
+            var from = nums[mi + 1], to = nums[mi]; // history[0]=most recent
+            if (!mat[from]) mat[from] = {};
+            mat[from][to] = (mat[from][to] || 0) + 1;
+        }
+        // Top Markov successor for lastNum
+        var markovRow = lastNum >= 0 ? (mat[lastNum] || {}) : {};
+        var markovTotal = Object.keys(markovRow).reduce(function(s,k){return s+(markovRow[k]||0);}, 0);
 
-        // Markov: which digit most follows lastNum
-        var markovHint=-1;
-        if(lastNum>=0 && last20.length>=4){
-            var succ={};
-            for(var mi=0;mi<last20.length-1;mi++){
-                if(last20[mi+1]===lastNum){ var nx=last20[mi]; succ[nx]=(succ[nx]||0)+1; }
+        // ── Layer B: Recency — rounds since each digit last appeared ──
+        var lastSeen = {}; // digit → index in nums (0=just appeared)
+        for (var ri = 0; ri < nums.length; ri++) {
+            if (!(nums[ri] in lastSeen)) lastSeen[nums[ri]] = ri;
+        }
+
+        // ── Layer C: Frequency in last 30 rounds ──
+        var freq30 = {};
+        for (var d2 = 0; d2 < 10; d2++) freq30[d2] = 0;
+        for (var fi = 0; fi < Math.min(30, nums.length); fi++) freq30[nums[fi]]++;
+
+        // ── Score every digit ──
+        var allScores = [];
+        for (var d3 = 0; d3 < 10; d3++) {
+            if (d3 < sizeMin || d3 > sizeMax) {
+                allScores.push({n: d3, sc: 0}); continue;
             }
-            var bestC=0;
-            for(var mk in succ){if(succ[mk]>bestC){bestC=succ[mk];markovHint=Number(mk);}}
+
+            var sc = HUD_DIGIT_BASE[d3]; // base anti-bet weight
+
+            // Layer A: Markov score — how strongly does history predict d3 after lastNum
+            var markovCount = markovRow[d3] || 0;
+            if (markovTotal > 0) {
+                var markovProb = markovCount / markovTotal; // 0–1
+                sc += Math.round(markovProb * 55); // up to +55 (dominant if ≥0.4 prob)
+            }
+
+            // Layer B: Recency bonus — longer absence = more due
+            var since = (d3 in lastSeen) ? lastSeen[d3] : 50; // 50 = never seen
+            if (since === 0)       sc = Math.max(1, sc - 40); // just appeared: heavy cut
+            else if (since === 1)  sc = Math.max(1, sc - 20);
+            else if (since === 2)  sc = Math.max(1, sc - 10);
+            else if (since >= 5 && since <= 9)  sc += 20;
+            else if (since >= 10 && since <= 19) sc += 35;
+            else if (since >= 20)  sc += 50; // very cold
+
+            // Layer C: Frequency bonus — appeared rarely = platform due
+            var fr = freq30[d3];
+            if (fr === 0)      sc += 30;
+            else if (fr === 1) sc += 15;
+            else if (fr === 2) sc += 5;
+            else if (fr >= 5)  sc = Math.max(1, sc - 20);
+
+            // Never repeat exact last number
+            if (d3 === lastNum) sc = Math.max(1, sc - 50);
+
+            allScores.push({n: d3, sc: Math.max(1, sc)});
         }
 
-        // Build score for each digit
-        var scores=[];
-        for(var d=0;d<10;d++){
-            var inBig=(d>=5), inSmall=(d<=4);
-            var inRange=(predictedSize==='BIG')?inBig:inSmall;
-            if(!inRange){scores.push({n:d,sc:0});continue;} // wrong size: score 0
+        // Sort by score (highest first within predicted size range)
+        allScores.sort(function(a, b){ return b.sc - a.sc; });
+        var ranked = allScores.filter(function(s){ return s.sc > 0; });
+        while (ranked.length < 3) ranked.push({n: sizeMin + 1, sc: 1});
 
-            var sc=HUD_DIGIT_BASE[d];
+        // ── Number certainty: how dominant is top-1 vs field ──
+        var sc1 = ranked[0].sc, sc2 = ranked[1] ? ranked[1].sc : 1, sc3 = ranked[2] ? ranked[2].sc : 1;
+        var totalSc = sc1 + sc2 + sc3;
+        var certainty = sc1 / totalSc; // 0.33 = even, 1.0 = absolute
 
-            // Layer 2: recency penalty
-            var ri=last5.indexOf(d);
-            if(ri===0)      sc=Math.max(2,sc-30); // just appeared → heavy penalty
-            else if(ri===1) sc=Math.max(2,sc-18);
-            else if(ri>=2)  sc=Math.max(2,sc-8);
-
-            // Layer 3: Markov bonus
-            if(d===markovHint) sc+=22;
-
-            // Layer 4: cold-digit bonus (appeared ≤1 time in last 20 → due)
-            var appeared=freq20[d]||0;
-            if(appeared===0)      sc+=25; // ice cold → platform due
-            else if(appeared===1) sc+=12;
-            else if(appeared>=4)  sc=Math.max(2,sc-10); // over-appeared
-
-            scores.push({n:d,sc:Math.max(1,sc)});
+        // ── Convergence mode: top-1 overwhelmingly dominates (≥ 70% share) ──
+        // All 3 trail slots target the same or immediately adjacent digits.
+        var cands;
+        if (certainty >= 0.68) {
+            // Find adjacent digits in same size range for trails
+            var n1 = ranked[0].n;
+            var adj = [];
+            for (var ak = sizeMin; ak <= sizeMax; ak++) {
+                if (ak !== n1) adj.push({n: ak, dist: Math.abs(ak - n1)});
+            }
+            adj.sort(function(a, b){ return a.dist - b.dist; });
+            var n2 = adj.length > 0 ? adj[0].n : n1;
+            var n3 = adj.length > 1 ? adj[1].n : n1;
+            cands = [
+                {num: n1, prob: Math.round(certainty * 100), color: HUD_DIGIT_COLOR[n1], rank: 'SURE SHOT', converging: true},
+                {num: n2, prob: Math.round((1-certainty)*0.6*100), color: HUD_DIGIT_COLOR[n2], rank: 'CONVERGE 2', converging: true},
+                {num: n3, prob: Math.round((1-certainty)*0.4*100), color: HUD_DIGIT_COLOR[n3], rank: 'CONVERGE 3', converging: true}
+            ];
+        } else {
+            // Normal mode: distinct ranked digits
+            var p1 = Math.round(sc1 / totalSc * 100);
+            var p2 = Math.round(sc2 / totalSc * 100);
+            var p3 = Math.max(5, 100 - p1 - p2);
+            if (p1 < p2 + 8) p1 = p2 + 8;
+            if (p2 < 10) p2 = 10;
+            cands = [
+                {num: ranked[0].n, prob: p1, color: HUD_DIGIT_COLOR[ranked[0].n], rank: 'SURE SHOT'},
+                {num: ranked[1].n, prob: p2, color: HUD_DIGIT_COLOR[ranked[1].n], rank: 'TRAIL 2'},
+                {num: ranked[2].n, prob: p3, color: HUD_DIGIT_COLOR[ranked[2].n], rank: 'TRAIL 3'}
+            ];
         }
 
-        // Layer 5: entropy jitter (25% of calls) to escape deterministic trap
-        if(Math.random()<0.25){
-            scores=scores.map(function(s){
-                return{n:s.n,sc:s.n>=(predictedSize==='BIG'?5:0)&&s.n<=(predictedSize==='BIG'?9:4)
-                    ?Math.max(1,s.sc*(0.85+Math.random()*0.30)):s.sc};
-            });
-        }
-
-        scores.sort(function(a,b){return b.sc-a.sc;});
-        // Take top 3 from correct size range (sc > 0)
-        var top3=[];
-        for(var si=0;si<scores.length&&top3.length<3;si++){
-            if(scores[si].sc>0) top3.push(scores[si]);
-        }
-        while(top3.length<3){ top3.push({n:(predictedSize==='BIG'?6:2),sc:1}); }
-
-        // Assign differentiated probabilities: #1 gets disproportionate share
-        // so the ranks are clearly separated (not all ~33%)
-        var totalSc=top3[0].sc+top3[1].sc+top3[2].sc;
-        var p1=Math.round(top3[0].sc/totalSc*100);
-        var p2=Math.round(top3[1].sc/totalSc*100);
-        var p3=100-p1-p2;
-        if(p3<5)p3=5;
-        if(p2<8)p2=8;
-        if(p1<p2+10)p1=p2+10;
-
-        return [
-            {num:top3[0].n, prob:p1, color:HUD_DIGIT_COLOR[top3[0].n], rank:'SURE SHOT'},
-            {num:top3[1].n, prob:p2, color:HUD_DIGIT_COLOR[top3[1].n], rank:'TRAIL 2'},
-            {num:top3[2].n, prob:p3, color:HUD_DIGIT_COLOR[top3[2].n], rank:'TRAIL 3'}
-        ];
+        cands.numberCertainty = certainty; // consumed by updateHudBrain
+        return cands;
     }
 
     function updateHudBrain(history) {
@@ -2035,34 +2068,42 @@
             return;
         }
 
-        // ── Hide left badge (removed by user request) ──
+        // ── Hide left badge ──
         var elSigBadge = document.getElementById('hudGateBadge');
         if (elSigBadge) elSigBadge.style.display = 'none';
 
-        // ── Force LOCKED when auto-bet is running (stable result, no flip) ──
+        // ── Force LOCKED when auto-bet is running ──
         if (typeof isAutoBetRunning !== 'undefined' && isAutoBetRunning) {
             locked = { size: locked.size, conf: Math.min(99, locked.conf + 5), status: 'LOCKED' };
             accurate = true;
         }
 
-        // ── PRECISION LOCK: only render when confidence ≥ 98% ──
-        if (locked.conf < 98) {
+        // ── COMBINED PRECISION SCORE: size_conf × number_certainty ──
+        // numberCertainty = 0.33 (even 3-way) → 1.0 (single dominant digit)
+        // We require certainty ≥ 0.60 for a meaningful number prediction.
+        // Combined score = size_conf × (numberCertainty / 0.60) — scaled so that
+        // size=99% + certainty=0.60 → 99%, but size=99% + certainty=0.40 → 66%
+        var numCert = cands.numberCertainty || 0.33;
+        var certScale = Math.min(1, numCert / 0.60); // 0 → 0, 0.60 → 1.0, >0.60 → 1.0+
+        var combinedConf = Math.round(Math.min(99, locked.conf * certScale));
+
+        // ── PRECISION LOCK GATE: show only when combined score ≥ 98% ──
+        if (combinedConf < 98) {
             var elFH = document.getElementById('hudForecastSize');
             if (elFH) { elFH.textContent = 'WAIT'; elFH.className = 'hud-forecast-size hud-size-pending'; }
             var elFtH = document.getElementById('hudStrategyFootnote');
-            var pct = locked.conf;
-            var wMsg = pct >= 90 ? '⚡ Converging ' + pct + '% — precision lock at 98%'
-                     : pct >= 75 ? '📶 Building ' + pct + '% — precision lock at 98%'
-                     :             '📡 Analysing — ' + pct + '% (need 98%)';
-            if (elFtH) elFtH.textContent = wMsg;
+            var sizeInfo = combinedConf >= 90 ? '⚡ Converging ' + combinedConf + '% — size+number need 98%'
+                         : combinedConf >= 75 ? '📶 Building — size ' + locked.conf + '% · number ' + Math.round(numCert*100) + '%'
+                         :                     '📡 Analysing — size ' + locked.conf + '% · number ' + Math.round(numCert*100) + '%';
+            if (elFtH) elFtH.textContent = sizeInfo;
             var elCfH = document.getElementById('hudConfidence');
-            if (elCfH) elCfH.textContent = pct + '%';
+            if (elCfH) elCfH.textContent = combinedConf + '%';
             var elMnH = document.getElementById('hudMiniSize');
             if (elMnH) { elMnH.textContent = '…'; elMnH.style.color = '#64748B'; }
             return; // wait for precision window
         }
 
-        // ✅ PRECISION LOCK OPEN — confidence ≥ 98%: render exact prediction
+        // ✅ PRECISION LOCK OPEN — size+number both ≥ threshold: render exact prediction
         // ── Render: show precision-locked prediction ──
         var badge = locked.status==='LOCKED' ? '🔒 LOCKED' : locked.status==='STABLE' ? '⚖ STABLE' : accurate ? '✅ ACTIVE' : '🔄 FORMING';
         var isBig = locked.size === 'BIG';
@@ -2078,20 +2119,19 @@
         var launcherBadge = document.getElementById('launcherBadge');
         if (launcherBadge) { launcherBadge.textContent = locked.size; launcherBadge.style.background = isBig ? '#818CF8' : '#34D399'; }
 
-        // Override confidence
+        // Override confidence — show combined precision score
         var elConf = document.getElementById('hudConfidence');
-        if (elConf) elConf.textContent = locked.conf + '%';
+        if (elConf) elConf.textContent = combinedConf + '%';
 
-        // Override strategy footnote
+        // Override strategy footnote with convergence state
+        var convMode = cands[0] && cands[0].converging ? '🎯 CONVERGING' : '⚡ PRECISION';
         var elFoot = document.getElementById('hudStrategyFootnote');
-        if (elFoot) elFoot.textContent = '🧠 Anti-Trap Brain v3.0  ·  ' + badge + '  ·  ' + det.name;
+        if (elFoot) elFoot.textContent = '🧠 ' + convMode + '  ·  ' + badge + '  ·  ' + det.name + '  ·  ' + combinedConf + '%';
 
         // ── Top-3 Ranked balls: SURE SHOT #1 / TRAIL #2 / TRAIL #3 ──
         var ballIds  = ['hudBall1','hudBall2','hudBall3'];
         var colorIds = ['hudColor1','hudColor2','hudColor3'];
         var HUD_COLOR_CLASS = { 'V+Red':'hud-ball-dual-red','V+Grn':'hud-ball-dual-green','Red':'hud-ball-red','Green':'hud-ball-green' };
-        // Rank labels injected just above each ball (if element exists, else skip)
-        var rankLabels = ['SURE SHOT', 'TRAIL 2', 'TRAIL 3'];
         var rankColors = ['#10B981', '#818CF8', '#64748B'];
         for (var bi=0; bi<3; bi++) {
             var cand = cands[bi];
@@ -2110,7 +2150,7 @@
                     bEl.style.border = '';
                 }
                 if (cEl) {
-                    cEl.textContent = rankLabels[bi] + ' · ' + cand.prob + '%';
+                    cEl.textContent = (cand.rank || ['SURE SHOT','TRAIL 2','TRAIL 3'][bi]) + ' · ' + cand.prob + '%';
                     cEl.style.color = rankColors[bi];
                     cEl.style.fontWeight = bi===0 ? '800' : '600';
                 }
