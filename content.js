@@ -1949,60 +1949,38 @@
         var accurate= locked.status==='LOCKED'||(det.accurate&&locked.status==='ACTIVE');
         var cands   = hudBrainCandidates(locked.size, history, accurate);
 
-        // ── SAFE GATE LOCK: open ONLY when all quality gates pass ──
-        // OPEN requires: LOCKED or STABLE + conf ≥72% + consensus ≥3/5 signals agree
-        // → When OPEN, every independent layer agrees → near-zero miss rate
-        var gatePass = true;
-        var gateReason = '';
-        var currentRemaining = typeof _hudLastRemainingSeconds !== 'undefined' ? _hudLastRemainingSeconds : 999;
+        // ── Smart Money Signal Strength (never blocks — always shows best prediction) ──
         var consensusCount = det.consensusCount || 0;
+        var currentRemaining = typeof _hudLastRemainingSeconds !== 'undefined' ? _hudLastRemainingSeconds : 999;
 
-        if (history.length < 8) {
-            gatePass = false; gateReason = '⏳ DATA ' + history.length + '/8';
-        } else if (locked.status === 'FORMING' || locked.status === 'ACTIVE') {
-            gatePass = false; gateReason = '🔄 ' + locked.status + ' — WAIT';
-        } else if (locked.conf < 72) {
-            gatePass = false; gateReason = '⚠ CONF ' + locked.conf + '% <72';
-        } else if (consensusCount < 3) {
-            gatePass = false; gateReason = '🧠 CONSENSUS ' + consensusCount + '/5';
-        }
-
-        // Pre-release lock: when ≤10s remain, freeze whatever we last showed (no flip)
+        // Pre-release freeze: in final 10s, don't flip the shown prediction
         var isPreReleaseLocked = (currentRemaining > 0 && currentRemaining <= 10);
         if (isPreReleaseLocked && _hudLastSize) {
-            // Keep last committed prediction; update gate badge only
-            var elGateBadge2 = document.getElementById('hudGateBadge');
-            if (elGateBadge2) {
-                elGateBadge2.textContent = '🔒 GATE: LOCKED — FINAL';
-                elGateBadge2.style.color = '#F59E0B';
-                elGateBadge2.style.background = 'rgba(245,158,11,0.18)';
-                elGateBadge2.style.borderColor = 'rgba(245,158,11,0.5)';
+            var elSignalBadge2 = document.getElementById('hudGateBadge');
+            if (elSignalBadge2) {
+                elSignalBadge2.textContent = '🔒 FINAL — ' + _hudLastSize;
+                elSignalBadge2.style.color = '#F59E0B';
+                elSignalBadge2.style.background = 'rgba(245,158,11,0.18)';
+                elSignalBadge2.style.borderColor = 'rgba(245,158,11,0.5)';
             }
-            return; // ← freeze: don't update display during final seconds
+            return;
         }
 
-        // Update Safe Gate badge
-        var elGateBadge = document.getElementById('hudGateBadge');
-        if (elGateBadge) {
-            if (!gatePass) {
-                elGateBadge.textContent = '🚫 GATE: ' + gateReason;
-                elGateBadge.style.color = '#EF4444';
-                elGateBadge.style.background = 'rgba(239,68,68,0.12)';
-                elGateBadge.style.borderColor = 'rgba(239,68,68,0.4)';
-                // Show HOLD state in HUD
-                var elForecastH = document.getElementById('hudForecastSize');
-                if (elForecastH) { elForecastH.textContent = 'HOLD'; elForecastH.className = 'hud-forecast-size hud-size-pending'; }
-                var elFootH = document.getElementById('hudStrategyFootnote');
-                if (elFootH) elFootH.textContent = '⏳ Anti-Trap Brain v3.0: ' + gateReason;
-                return; // ← gate blocked: don't display weak prediction
-            }
-            elGateBadge.textContent = '✅ GATE: OPEN — ' + locked.status + ' ' + consensusCount + '/5';
-            elGateBadge.style.color = '#10B981';
-            elGateBadge.style.background = 'rgba(16,185,129,0.12)';
-            elGateBadge.style.borderColor = 'rgba(16,185,129,0.4)';
+        // Smart Money signal badge (always visible, never blocking)
+        var sigLabel = consensusCount >= 4 ? '🔥 MAX ' + consensusCount + '/5'
+                     : consensusCount === 3 ? '⚡ HIGH ' + consensusCount + '/5'
+                     : consensusCount === 2 ? '📶 MID ' + consensusCount + '/5'
+                     :                        '📡 ' + consensusCount + '/5';
+        var elSigBadge = document.getElementById('hudGateBadge');
+        if (elSigBadge) {
+            var sigColor = consensusCount >= 4 ? '#10B981' : consensusCount >= 3 ? '#818CF8' : consensusCount >= 2 ? '#F59E0B' : '#64748B';
+            elSigBadge.textContent = sigLabel + ' · ' + locked.status;
+            elSigBadge.style.color = sigColor;
+            elSigBadge.style.background = 'rgba(99,102,241,0.08)';
+            elSigBadge.style.borderColor = 'rgba(99,102,241,0.3)';
         }
 
-        // ── Unified Brain Result: patch HUD balls directly ──
+        // ── Smart Money result: always render best available prediction ──
         var badge = locked.status==='LOCKED' ? '🔒 LOCKED' : locked.status==='STABLE' ? '⚖ STABLE' : accurate ? '✅ ACTIVE' : '🔄 FORMING';
         var isBig = locked.size === 'BIG';
 
@@ -2021,9 +1999,9 @@
         var elConf = document.getElementById('hudConfidence');
         if (elConf) elConf.textContent = locked.conf + '%';
 
-        // Override strategy footnote
+        // Override strategy footnote with signal strength + pattern
         var elFoot = document.getElementById('hudStrategyFootnote');
-        if (elFoot) elFoot.textContent = '⚡ Anti-Trap Brain v3.0: ' + badge + ' · ' + det.name;
+        if (elFoot) elFoot.textContent = '🧠 Smart Money · ' + sigLabel + ' · ' + badge + ' · ' + det.name;
 
         // Override 3 lucky number balls with brain candidates
         var ballIds  = ['hudBall1','hudBall2','hudBall3'];

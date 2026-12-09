@@ -657,31 +657,12 @@ document.addEventListener('DOMContentLoaded', () =>
           var brain = computeBrainPrediction(history);
           if (!brain.nextSize || !brain.candidates.length) return;
 
-          // \u2500\u2500 SAFE GATE LOCK: only show when ALL quality gates pass \u2500\u2500
-          // Open ONLY when: LOCKED or STABLE status + conf \u226572% + \u22653/5 signals agree
-          // This guarantees that when GATE: OPEN, all independent layers agree \u2192 near-zero miss rate
-          var gatePass = true, gateMsg = '';
-          if (history.length < 8) {
-              gatePass = false; gateMsg = '\u23f3 Collecting data (' + history.length + '/8)\u2026';
-          } else if (brain.status === 'FORMING' || brain.status === 'ACTIVE') {
-              gatePass = false; gateMsg = '\ud83d\udd04 Signal ' + brain.status + ' \u2014 waiting for LOCKED\u2026';
-          } else if (brain.confidence < 72) {
-              gatePass = false; gateMsg = '\u26a0 Conf ' + brain.confidence + '% \u2014 need 72% (LOCKED/STABLE)';
-          } else if ((brain.consensusCount || 0) < 3) {
-              gatePass = false; gateMsg = '\ud83e\udde0 Consensus ' + (brain.consensusCount||0) + '/5 \u2014 need 3+ signals';
-          }
-
-          if (!gatePass) {
-              var sizeEl2 = document.getElementById('txtPredictedSize');
-              if (sizeEl2) { sizeEl2.innerHTML = '<span>COMPUTING</span>'; sizeEl2.className = 'hero-size-banner size-pending'; }
-              var stratEl2 = document.getElementById('txtStrategyName'), logicEl2 = document.getElementById('txtLogicDescription');
-              if (stratEl2) stratEl2.textContent = '\ud83d\udd12 Anti-Trap Brain \u2014 Safe Gate';
-              if (logicEl2) logicEl2.textContent = gateMsg;
-              var confVal2 = document.getElementById('txtConfidence'), confBar2 = document.getElementById('barConfidence');
-              if (confVal2) confVal2.textContent = brain.confidence + '%';
-              if (confBar2) confBar2.style.width = brain.confidence + '%';
-              return; // gate blocked
-          }
+          // \u2500\u2500 Smart Money Signal Strength (never blocks \u2014 always shows best prediction) \u2500\u2500
+          var cc = brain.consensusCount || 0;
+          var sigStrength = cc >= 4 ? '\ud83d\udd25 MAX SIGNAL ' + cc + '/5'
+                          : cc === 3 ? '\u26a1 HIGH SIGNAL ' + cc + '/5'
+                          : cc === 2 ? '\ud83d\udcf6 MID SIGNAL ' + cc + '/5'
+                          :            '\ud83d\udce1 SIGNAL ' + cc + '/5';
 
           var el = function(id){ return document.getElementById(id); };
 
@@ -697,10 +678,10 @@ document.addEventListener('DOMContentLoaded', () =>
           if (confVal) confVal.textContent = brain.confidence + '%';
           if (confBar) confBar.style.width = brain.confidence + '%';
 
-          // Override strategy label
+          // Override strategy label \u2014 show signal strength
           var stratEl = el('txtStrategyName'), logicEl = el('txtLogicDescription');
-          if (stratEl) stratEl.textContent = '\uD83E\uDDE0 Anti-Trap Engine v3.0';
-          if (logicEl) logicEl.textContent = brain.strategyText;
+          if (stratEl) stratEl.textContent = '\uD83E\uDDE0 Smart Money \u00B7 Anti-Trap Engine v3.0';
+          if (logicEl) logicEl.textContent = sigStrength + '  \u00B7  ' + brain.strategyText;
 
           // Override color badge from rank-1 candidate
           var c1 = brain.candidates[0];
