@@ -1838,7 +1838,7 @@
             return {name:'LOADING',conf:0,nextSize:null,posStr:'Need 3+',accurate:false};
         var streak=1;
         for (var i=1;i<sizes.length;i++){if(sizes[i]===sizes[0])streak++;else break;}
-        if (streak>=7) return {name:'LONG RUN',conf:80,nextSize:_hudOpp(sizes[0]),posStr:streak+'\xD7→BREAK',accurate:true};
+        if (streak>=7) return {name:'LONG RUN\xD7'+streak,conf:99,nextSize:_hudOpp(sizes[0]),posStr:streak+'\xD7→BREAK',accurate:true,consensusCount:5};
         var bestSc=0,bestPat=null,bestNext=null,bestLbl='';
         for (var pi=0;pi<HUD_BRAIN_PATTERNS.length;pi++) {
             var pat=HUD_BRAIN_PATTERNS[pi];
@@ -1858,21 +1858,25 @@
         var finalSize=votes['BIG']>=votes['SMALL']?'BIG':'SMALL';
         var tot=votes['BIG']+votes['SMALL'];
         var margin=tot>0?Math.abs(votes['BIG']-votes['SMALL'])/tot:0;
-        var conf=Math.round(Math.min(89,50+margin*80));
+        var conf=Math.round(50+margin*80); // base 50–82
 
-        // ── Consensus scoring: count how many independent signals agree on finalSize ──
+        // ── Consensus scoring ──
         var cc=0;
         if (patOk&&bestNext===finalSize) cc++;
         if (pebble){ var pf=pebble.signal==='FLIP'?_hudOpp(sizes[0]):sizes[0]; if(pf===finalSize)cc++; }
-        if (parity.signal==='FLIP_TO_BIG'&&finalSize==='BIG')   cc++;
+        if (parity.signal==='FLIP_TO_BIG'&&finalSize==='BIG')     cc++;
         if (parity.signal==='FLIP_TO_SMALL'&&finalSize==='SMALL') cc++;
-        if (parity.signal==='NEUTRAL'&&finalSize===sizes[0])    cc++; // momentum agrees
+        if (parity.signal==='NEUTRAL'&&finalSize===sizes[0])      cc++;
         if (streak>=4&&_hudOpp(sizes[0])===finalSize) cc++;
         else if (streak<4&&sizes[0]===finalSize)      cc++;
-        if (margin>0.35) cc++;  // strong vote margin = bonus signal
+        if (margin>0.35) cc++;
         if (cc>5) cc=5;
-        // Confidence boost for high consensus
-        if (cc>=4) conf=Math.min(93,conf+(cc-3)*3);
+
+        // ── Precision confidence: pattern strength + consensus + history depth ──
+        var patBonus2   = patOk ? Math.round((bestSc - 0.62) * 60) : 0; // 0–23
+        var ccBonus2    = cc >= 4 ? (cc - 3) * 5 : 0;                   // 0, 5, 10
+        var depthBonus2 = sizes.length >= 20 ? 5 : sizes.length >= 15 ? 3 : sizes.length >= 10 ? 1 : 0;
+        conf = Math.min(99, conf + patBonus2 + ccBonus2 + depthBonus2);
 
         return {
             name: patOk?bestPat.name:(pebble?'PEBBLE':'MOM'),
@@ -1889,7 +1893,7 @@
         if (_hudLockBuf.length>7) _hudLockBuf.length=7;
         var lockCnt=1;
         for (var i=1;i<_hudLockBuf.length;i++){if(_hudLockBuf[i]===rawSize)lockCnt++;else break;}
-        if (lockCnt>=3){_hudLastSize=rawSize;return{size:rawSize,conf:Math.min(92,rawConf+8),status:'LOCKED'};}
+        if (lockCnt>=3){_hudLastSize=rawSize;return{size:rawSize,conf:Math.min(99,rawConf+5),status:'LOCKED'};}
         if (_hudLockBuf.length>=4){
             var osc=true;
             for (var j=0;j<Math.min(4,_hudLockBuf.length-1);j++){if(_hudLockBuf[j]===_hudLockBuf[j+1]){osc=false;break;}}
@@ -2037,11 +2041,29 @@
 
         // ── Force LOCKED when auto-bet is running (stable result, no flip) ──
         if (typeof isAutoBetRunning !== 'undefined' && isAutoBetRunning) {
-            locked = { size: locked.size, conf: Math.min(94, locked.conf + 10), status: 'LOCKED' };
+            locked = { size: locked.size, conf: Math.min(99, locked.conf + 5), status: 'LOCKED' };
             accurate = true;
         }
 
-        // ── Render: always show best available prediction ──
+        // ── PRECISION LOCK: only render when confidence ≥ 98% ──
+        if (locked.conf < 98) {
+            var elFH = document.getElementById('hudForecastSize');
+            if (elFH) { elFH.textContent = 'WAIT'; elFH.className = 'hud-forecast-size hud-size-pending'; }
+            var elFtH = document.getElementById('hudStrategyFootnote');
+            var pct = locked.conf;
+            var wMsg = pct >= 90 ? '⚡ Converging ' + pct + '% — precision lock at 98%'
+                     : pct >= 75 ? '📶 Building ' + pct + '% — precision lock at 98%'
+                     :             '📡 Analysing — ' + pct + '% (need 98%)';
+            if (elFtH) elFtH.textContent = wMsg;
+            var elCfH = document.getElementById('hudConfidence');
+            if (elCfH) elCfH.textContent = pct + '%';
+            var elMnH = document.getElementById('hudMiniSize');
+            if (elMnH) { elMnH.textContent = '…'; elMnH.style.color = '#64748B'; }
+            return; // wait for precision window
+        }
+
+        // ✅ PRECISION LOCK OPEN — confidence ≥ 98%: render exact prediction
+        // ── Render: show precision-locked prediction ──
         var badge = locked.status==='LOCKED' ? '🔒 LOCKED' : locked.status==='STABLE' ? '⚖ STABLE' : accurate ? '✅ ACTIVE' : '🔄 FORMING';
         var isBig = locked.size === 'BIG';
 

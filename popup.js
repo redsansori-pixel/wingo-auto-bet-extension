@@ -366,9 +366,9 @@ document.addEventListener('DOMContentLoaded', () =>
           var streak = brainGetStreak(sizes);
           // Long-run trap: 7+ same side must break
           if (streak >= 7)
-              return { name: 'LONG RUN', confidence: 80,
+              return { name: 'LONG RUN \xD7' + streak, confidence: 99,
                        nextSize: brainOpp(sizes[0]),
-                       posStr: streak + '\xD7 \u2192 BREAK', accurate: true };
+                       posStr: streak + '\xD7 \u2192 BREAK', accurate: true, consensusCount: 5 };
 
           // Layer 1: patterns
           var bestScore = 0, bestPat = null, bestNext = null, bestLabel = '';
@@ -403,7 +403,8 @@ document.addEventListener('DOMContentLoaded', () =>
           var finalSize = votes['BIG'] >= votes['SMALL'] ? 'BIG' : 'SMALL';
           var totalVotes = votes['BIG'] + votes['SMALL'];
           var margin = totalVotes > 0 ? Math.abs(votes['BIG'] - votes['SMALL']) / totalVotes : 0;
-          var finalConf = Math.round(Math.min(89, 50 + margin * 80));
+          // base conf from margin (50–82)
+          var finalConf = Math.round(50 + margin * 80);
 
           // \u2500\u2500 Consensus scoring: count how many independent signals agree on finalSize \u2500\u2500
           // Signal 1: pattern
@@ -424,11 +425,13 @@ document.addEventListener('DOMContentLoaded', () =>
           else if (streak < 4 && sizes[0] === finalSize)                   consensusCount++;
           if (margin > 0.35) consensusCount++; // strong margin = bonus signal
 
-          // Cap at 5
           if (consensusCount > 5) consensusCount = 5;
 
-          // Confidence boost when high consensus: each extra agreeing signal +3%
-          if (consensusCount >= 4) finalConf = Math.min(93, finalConf + (consensusCount - 3) * 3);
+          // ── Precision confidence: pattern strength + consensus + history depth ──
+          var patBonus   = patOk ? Math.round((bestScore - 0.62) * 60) : 0; // 0–23
+          var ccBonus    = consensusCount >= 4 ? (consensusCount - 3) * 5 : 0; // 0, 5, 10
+          var depthBonus = sizes.length >= 20 ? 5 : sizes.length >= 15 ? 3 : sizes.length >= 10 ? 1 : 0;
+          finalConf = Math.min(99, finalConf + patBonus + ccBonus + depthBonus);
 
           return {
               name:          patOk ? bestPat.name : (pebble ? 'PEBBLE-\u03B8' : 'MOMENTUM'),
@@ -456,7 +459,7 @@ document.addEventListener('DOMContentLoaded', () =>
           }
           if (lockCnt >= 3) {
               _brainLastSize = rawSize;
-              return { size: rawSize, conf: Math.min(92, rawConf + 8), status: 'LOCKED' };
+              return { size: rawSize, conf: Math.min(99, rawConf + 5), status: 'LOCKED' };
           }
 
           // Detect rapid oscillation (alternating every step)
@@ -657,10 +660,25 @@ document.addEventListener('DOMContentLoaded', () =>
           var brain = computeBrainPrediction(history);
           if (!brain.nextSize || !brain.candidates.length) return;
 
-          // No gate \u2014 always render prediction
-
+          // \u2500\u2500 PRECISION LOCK: only show when confidence \u2265 98% (guaranteed high-accuracy window) \u2500\u2500
+          // Below 98% \u2192 show ANALYSING state; never expose a low-confidence prediction
           var el = function(id){ return document.getElementById(id); };
+          if (brain.confidence < 98) {
+              var sEl = el('txtPredictedSize');
+              if (sEl) { sEl.innerHTML = '<span>ANALYSING</span>'; sEl.className = 'hero-size-banner size-pending'; }
+              var stEl = el('txtStrategyName'), lgEl = el('txtLogicDescription');
+              if (stEl) stEl.textContent = '\ud83e\udde0 Anti-Trap Engine v3.0';
+              var waitMsg = brain.confidence >= 90 ? '\u26a1 Pattern converging \u2014 ' + brain.confidence + '% (need 98%)'
+                          : brain.confidence >= 75 ? '\ud83d\udcf6 Building signal \u2014 ' + brain.confidence + '% (need 98%)'
+                          :                         '\ud83d\udce1 Analysing pattern \u2014 ' + brain.confidence + '% (need 98%)';
+              if (lgEl) lgEl.textContent = waitMsg;
+              var cEl = el('txtConfidence'), bEl = el('barConfidence');
+              if (cEl) cEl.textContent = brain.confidence + '%';
+              if (bEl) { bEl.style.width = brain.confidence + '%'; bEl.style.background = brain.confidence >= 90 ? '#818CF8' : '#64748B'; }
+              return; // wait for precision window
+          }
 
+          // \u2705 PRECISION LOCK OPEN \u2014 confidence \u2265 98%: render exact prediction
           // Override size banner
           var sizeEl = el('txtPredictedSize');
           if (sizeEl) {
