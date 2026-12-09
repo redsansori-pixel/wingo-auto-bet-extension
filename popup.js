@@ -653,23 +653,17 @@
                       locked.status === 'STABLE'   ? '\u2696 STABLE'   :
                       accurate                      ? '\u2705 ACTIVE'   : '\uD83D\uDD04 FORMING';
 
-          // Combined precision score: size_conf \u00D7 number_certainty
-          var numCert3  = cands.numberCertainty || 0.33;
-          var cScale3   = Math.min(1, numCert3 / 0.60);
-          var combConf3 = Math.round(Math.min(99, locked.conf * cScale3));
-
           return {
               patternName:      raw.name,
               patternPos:       raw.posStr,
               nextSize:         locked.size,
               confidence:       locked.conf,
-              combinedConf:     combConf3,
-              numberCertainty:  numCert3,
+              combinedConf:     locked.conf, // shown as-is; popup gets calibrated value from storage hitLog
               candidates:       cands,
               accurate:         accurate,
               status:           locked.status,
               consensusCount:   raw.consensusCount || 0,
-              strategyText:     badge + '  \u00B7  ' + raw.name + '  \u00B7  ' + locked.size + '  \u00B7  ' + combConf3 + '%'
+              strategyText:     badge + '  \u00B7  ' + raw.name + '  \u00B7  ' + locked.size + '  \u00B7  ' + locked.conf + '%'
           };
       }
 
@@ -681,26 +675,25 @@
           var brain = computeBrainPrediction(history);
           if (!brain.nextSize || !brain.candidates.length) return;
 
-          // \u2500\u2500 PRECISION LOCK: combined score (size \u00d7 number certainty) must reach 98% \u2500\u2500
+          // \u2500\u2500 SIZE GATE: show when size pattern signal \u2265 85% \u2500\u2500
+          // Confidence shown = real rolling hit rate once \u2265 10 calibration rounds done.
           var el = function(id){ return document.getElementById(id); };
           var combConf = brain.combinedConf || brain.confidence;
-          if (combConf < 98) {
+          if (brain.confidence < 85) {
               var sEl = el('txtPredictedSize');
               if (sEl) { sEl.innerHTML = '<span>ANALYSING</span>'; sEl.className = 'hero-size-banner size-pending'; }
               var stEl = el('txtStrategyName'), lgEl = el('txtLogicDescription');
               if (stEl) stEl.textContent = '\ud83e\udde0 Anti-Trap Engine v3.0';
-              var nc = brain.numberCertainty ? Math.round(brain.numberCertainty * 100) : 0;
-              var waitMsg = combConf >= 90 ? '\u26a1 Converging ' + combConf + '% \u2014 size+number need 98%'
-                          : combConf >= 75 ? '\ud83d\udcf6 Building \u2014 size ' + brain.confidence + '% \u00b7 number ' + nc + '%'
-                          :                 '\ud83d\udce1 Analysing \u2014 size ' + brain.confidence + '% \u00b7 number ' + nc + '%';
-              if (lgEl) lgEl.textContent = waitMsg;
+              var waitMsg2 = brain.confidence >= 75 ? '\ud83d\udcf6 Building signal \u2014 ' + brain.confidence + '%'
+                           :                         '\ud83d\udce1 Analysing pattern \u2014 ' + brain.confidence + '%';
+              if (lgEl) lgEl.textContent = waitMsg2;
               var cEl = el('txtConfidence'), bEl = el('barConfidence');
-              if (cEl) cEl.textContent = combConf + '%';
-              if (bEl) { bEl.style.width = combConf + '%'; bEl.style.background = combConf >= 90 ? '#818CF8' : '#64748B'; }
-              return; // wait for precision window
+              if (cEl) cEl.textContent = brain.confidence + '%';
+              if (bEl) { bEl.style.width = brain.confidence + '%'; bEl.style.background = '#64748B'; }
+              return;
           }
 
-          // \u2705 PRECISION LOCK OPEN \u2014 combined score >= 98%: render exact prediction
+          // \u2705 SIZE GATE OPEN \u2014 render prediction with calibrated confidence
           // Override size banner
           var sizeEl = el('txtPredictedSize');
           if (sizeEl) {
@@ -743,7 +736,9 @@
               if (c) {
                   bEl.textContent = c.number;
                   bEl.className   = 'ball ball-xl ' + (c.ballClass || 'ball-muted');
-                  if (pEl) pEl.textContent = c.prob + '%';
+                  if (r === 0 && c.converging) bEl.style.boxShadow = '0 0 10px 3px rgba(16,185,129,0.7)';
+                  else bEl.style.boxShadow = '';
+                  if (pEl) pEl.textContent = (c.rank || ['SURE SHOT','TRAIL 2','TRAIL 3'][r]) + ' · ' + c.prob + '%';
                   if (cEl) cEl.textContent = c.color;
               } else {
                   bEl.textContent = '?'; bEl.className = 'ball ball-xl ball-muted';

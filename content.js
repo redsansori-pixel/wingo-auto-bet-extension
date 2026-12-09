@@ -1780,6 +1780,7 @@
     ];
     var HUD_DIGIT_COLOR = ['V+Red','Grn','Red','Grn','Red','V+Grn','Red','Grn','Red','Grn'];
     var _hudLockBuf = [], _hudLastSize = null, _hudAccWins = [];
+    var _hudHitLog  = []; // rolling hit/miss log for real accuracy calibration (max 30)
     var _hudLastRemainingSeconds = 999;  // updated by HUD countdown tick
     var _hudLastBrainPred = null;        // last Safe-Gate-approved prediction (for result matching)
     var _hudLastSettledPeriod = null;    // last result-matched period (avoid double-match)
@@ -2078,32 +2079,31 @@
             accurate = true;
         }
 
-        // ── COMBINED PRECISION SCORE: size_conf × number_certainty ──
-        // numberCertainty = 0.33 (even 3-way) → 1.0 (single dominant digit)
-        // We require certainty ≥ 0.60 for a meaningful number prediction.
-        // Combined score = size_conf × (numberCertainty / 0.60) — scaled so that
-        // size=99% + certainty=0.60 → 99%, but size=99% + certainty=0.40 → 66%
-        var numCert = cands.numberCertainty || 0.33;
-        var certScale = Math.min(1, numCert / 0.60); // 0 → 0, 0.60 → 1.0, >0.60 → 1.0+
-        var combinedConf = Math.round(Math.min(99, locked.conf * certScale));
-
-        // ── PRECISION LOCK GATE: show only when combined score ≥ 98% ──
-        if (combinedConf < 98) {
-            var elFH = document.getElementById('hudForecastSize');
-            if (elFH) { elFH.textContent = 'WAIT'; elFH.className = 'hud-forecast-size hud-size-pending'; }
-            var elFtH = document.getElementById('hudStrategyFootnote');
-            var sizeInfo = combinedConf >= 90 ? '⚡ Converging ' + combinedConf + '% — size+number need 98%'
-                         : combinedConf >= 75 ? '📶 Building — size ' + locked.conf + '% · number ' + Math.round(numCert*100) + '%'
-                         :                     '📡 Analysing — size ' + locked.conf + '% · number ' + Math.round(numCert*100) + '%';
-            if (elFtH) elFtH.textContent = sizeInfo;
-            var elCfH = document.getElementById('hudConfidence');
-            if (elCfH) elCfH.textContent = combinedConf + '%';
-            var elMnH = document.getElementById('hudMiniSize');
-            if (elMnH) { elMnH.textContent = '…'; elMnH.style.color = '#64748B'; }
-            return; // wait for precision window
+        // ── SIZE GATE: show prediction when size pattern signal ≥ 85% ──
+        // Number ranking always shows alongside — number certainty is advisory only.
+        // Confidence display = real rolling hit rate once ≥ 10 calibration rounds done.
+        if (locked.conf < 85) {
+            var elFH2 = document.getElementById('hudForecastSize');
+            if (elFH2) { elFH2.textContent = 'WAIT'; elFH2.className = 'hud-forecast-size hud-size-pending'; }
+            var elFtH2 = document.getElementById('hudStrategyFootnote');
+            var waitInfo = locked.conf >= 75 ? '📶 Building signal — ' + locked.conf + '%'
+                         :                    '📡 Analysing pattern — ' + locked.conf + '%';
+            if (elFtH2) elFtH2.textContent = waitInfo;
+            var elCfH2 = document.getElementById('hudConfidence');
+            if (elCfH2) elCfH2.textContent = locked.conf + '%';
+            var elMnH2 = document.getElementById('hudMiniSize');
+            if (elMnH2) { elMnH2.textContent = '…'; elMnH2.style.color = '#64748B'; }
+            return;
         }
 
-        // ✅ PRECISION LOCK OPEN — size+number both ≥ threshold: render exact prediction
+        // ── Calibrated confidence: use rolling hit rate if ≥ 10 rounds tracked ──
+        var combinedConf = locked.conf;
+        if (_hudHitLog && _hudHitLog.length >= 10) {
+            var hits = _hudHitLog.filter(function(r){ return r.hit; }).length;
+            combinedConf = Math.round((hits / _hudHitLog.length) * 100);
+        }
+
+        // ✅ SIZE GATE OPEN — render prediction with calibrated confidence
         // ── Render: show precision-locked prediction ──
         var badge = locked.status==='LOCKED' ? '🔒 LOCKED' : locked.status==='STABLE' ? '⚖ STABLE' : accurate ? '✅ ACTIVE' : '🔄 FORMING';
         var isBig = locked.size === 'BIG';
@@ -2181,25 +2181,33 @@
                         if (_hudLastBrainPred.cands[mx].num === actualNum) { hitRank = mx; break; }
                     }
                 }
+                // ── Rolling hit log: track size accuracy for calibration ──
+                if (_hudLastBrainPred) {
+                    _hudHitLog.push({ hit: sizeMatch, size: actualSize, predicted: _hudLastBrainPred.size });
+                    if (_hudHitLog.length > 30) _hudHitLog.shift(); // keep last 30
+                }
+                // Compute running accuracy for display
+                var _hitCount = _hudHitLog.filter(function(r){ return r.hit; }).length;
+                var _hitRate  = _hudHitLog.length > 0 ? Math.round(_hitCount / _hudHitLog.length * 100) : 0;
+                var _hitSuffix = _hudHitLog.length >= 5 ? '  [' + _hitCount + '/' + _hudHitLog.length + ' = ' + _hitRate + '%]' : '';
+
                 if (sizeMatch && hitRank === 0) {
-                    // JACKPOT: exact SURE SHOT hit
-                    elLastResult.textContent = '🎰 JACKPOT — ' + actualNum + ' (' + actualSize + ')';
+                    elLastResult.textContent = '🎰 JACKPOT — ' + actualNum + ' (' + actualSize + ')' + _hitSuffix;
                     elLastResult.style.color = '#F59E0B';
                     elLastResult.style.fontWeight = '900';
                     elLastResult.style.textShadow = '0 0 8px rgba(245,158,11,0.8)';
                 } else if (sizeMatch && hitRank > 0) {
-                    // Trail hit
-                    elLastResult.textContent = '✅ WIN — ' + actualNum + ' (TRAIL ' + (hitRank+1) + ')';
+                    elLastResult.textContent = '✅ WIN — ' + actualNum + ' (TRAIL ' + (hitRank+1) + ')' + _hitSuffix;
                     elLastResult.style.color = '#10B981';
                     elLastResult.style.fontWeight = '700';
                     elLastResult.style.textShadow = '';
                 } else if (sizeMatch) {
-                    elLastResult.textContent = '🟡 SIZE ✓ — ' + actualNum + ' (' + actualSize + ')';
+                    elLastResult.textContent = '🟡 SIZE ✓ — ' + actualNum + ' (' + actualSize + ')' + _hitSuffix;
                     elLastResult.style.color = '#F59E0B';
                     elLastResult.style.fontWeight = '600';
                     elLastResult.style.textShadow = '';
                 } else {
-                    elLastResult.textContent = '❌ MISS — ' + actualNum + ' (' + actualSize + ')';
+                    elLastResult.textContent = '❌ MISS — ' + actualNum + ' (' + actualSize + ')' + _hitSuffix;
                     elLastResult.style.color = '#EF4444';
                     elLastResult.style.fontWeight = '600';
                     elLastResult.style.textShadow = '';
@@ -2210,14 +2218,18 @@
         // ── Save unified brain result to storage so popup panel shows identical result ──
         try {
             if (isContextValid()) {
+                var _calConf = (_hudHitLog.length >= 10)
+                    ? Math.round(_hudHitLog.filter(function(r){return r.hit;}).length / _hudHitLog.length * 100)
+                    : locked.conf;
                 chrome.storage.local.set({ wingo_brain_pred: {
                     size: locked.size,
-                    confidence: locked.conf,
+                    confidence: _calConf,
                     status: locked.status,
                     patternName: det.name,
-                    strategyText: badge + '  ·  ' + det.name + '  ·  ' + locked.size + '  ·  ' + locked.conf + '%',
+                    strategyText: badge + '  ·  ' + det.name + '  ·  ' + locked.size + '  ·  ' + _calConf + '%',
                     candidates: cands.map(function(c,i){ return { number: c.num, prob: c.prob, color: c.color,
-                        ballClass: HUD_COLOR_CLASS[c.color]||'hud-ball-red' }; }),
+                        ballClass: HUD_COLOR_CLASS[c.color]||'hud-ball-red', rank: c.rank }; }),
+                    hitLog: { total: _hudHitLog.length, hits: _hudHitLog.filter(function(r){return r.hit;}).length },
                     timestamp: Date.now()
                 }});
             }
