@@ -571,21 +571,21 @@
       // 7,9,1 (Green) \u2192 popular \u2192 platform avoids.
       var DIGIT_BASE = [52, 58, 82, 65, 78, 55, 88, 52, 80, 48];
 
-      // ── NUMBER PRECISION ENGINE v2 (popup) ───────────────────────────────
-      // 2nd-order Markov + gap/periodicity + multi-window frequency.
+      // ── NUMBER PRECISION ENGINE v3 (popup) ───────────────────────────────
+      // Layers A-J: Markov + gap + freq + recency + cycle + color + volatility + consensus
       function brainGetCandidates(predictedSize, history, accurate, markovMat) {
           var nums = [];
           for (var i = 0; i < Math.min(100, history.length); i++) {
               var n = Number(history[i].number);
               if (!isNaN(n) && n >= 0 && n <= 9) nums.push(n);
           }
-          var last1   = nums.length > 0 ? nums[0] : -1;
-          var last2   = nums.length > 1 ? nums[1] : -1;
+          var last1 = nums.length > 0 ? nums[0] : -1;
+          var last2 = nums.length > 1 ? nums[1] : -1;
           var sizeMin = predictedSize === 'BIG' ? 5 : 0;
           var sizeMax = predictedSize === 'BIG' ? 9 : 4;
           var rangeSize = sizeMax - sizeMin + 1;
 
-          // Layer A: 2nd-order Markov
+          // A: 2nd-order Markov
           var bmat = {};
           for (var mi = 0; mi < nums.length - 2; mi++) {
               var bk = nums[mi+2]+'_'+nums[mi+1], bt = nums[mi];
@@ -596,7 +596,7 @@
           var bRow = bKey ? (bmat[bKey]||{}) : {};
           var bTot = Object.keys(bRow).reduce(function(s,k){return s+(bRow[k]||0);},0);
 
-          // Layer B: 1st-order Markov
+          // B: 1st-order Markov
           var umat = {};
           for (var mi2 = 0; mi2 < nums.length-1; mi2++) {
               var uf=nums[mi2+1], ut=nums[mi2];
@@ -606,59 +606,106 @@
           var uRow = last1>=0 ? (umat[last1]||{}) : {};
           var uTot = Object.keys(uRow).reduce(function(s,k){return s+(uRow[k]||0);},0);
 
-          // Layer C: position history for gap analysis
+          // C: gap/position history
           var pos2 = {};
           for (var d=0;d<10;d++) pos2[d]=[];
           for (var ri=0;ri<nums.length;ri++) pos2[nums[ri]].push(ri);
 
-          // Layer D: multi-window freq
+          // D: multi-window freq
           var f10={},f20={};
           for (var d4=0;d4<10;d4++){f10[d4]=0;f20[d4]=0;}
           for (var fi=0;fi<Math.min(10,nums.length);fi++) f10[nums[fi]]++;
           for (var fi2=0;fi2<Math.min(20,nums.length);fi2++) f20[nums[fi2]]++;
 
-          var scores = [];
-          for (var d3=0;d3<10;d3++) {
-              if (d3<sizeMin||d3>sizeMax){scores.push({d:d3,sc:0});continue;}
-              var sc = 50;
-              if (bTot>0) sc += Math.round(((bRow[d3]||0)/bTot)*90);
-              if (uTot>0) sc += Math.round(((uRow[d3]||0)/uTot)*60);
-              var p = pos2[d3];
-              if (p.length===0) { sc+=40; }
-              else if (p.length>=2) {
-                  var gs=[];
-                  for (var gi=0;gi<p.length-1;gi++) gs.push(p[gi+1]-p[gi]);
-                  var ag=gs.reduce(function(s,g){return s+g;},0)/gs.length;
-                  var or2=ag>0?p[0]/ag:1;
-                  if      (or2>=2.0) sc+=40;
-                  else if (or2>=1.5) sc+=25;
-                  else if (or2>=1.1) sc+=10;
-                  else if (or2<0.5)  sc-=20;
-              } else {
-                  var since=p[0];
-                  if      (since===0) sc-=50;
-                  else if (since===1) sc-=25;
-                  else if (since>=10) sc+=25;
-                  else if (since>=5)  sc+=12;
+          // F: recency-weighted Markov (last 20, recent = 3x)
+          var rmat={};
+          var rWin=Math.min(20,nums.length-1);
+          for (var ri2=0;ri2<rWin;ri2++){
+              var rw=ri2<5?3:(ri2<10?2:1);
+              var rf=nums[ri2+1],rt=nums[ri2];
+              if(!rmat[rf])rmat[rf]={};
+              rmat[rf][rt]=(rmat[rf][rt]||0)+rw;
+          }
+          var rRow=last1>=0?(rmat[last1]||{}):{};
+          var rTot=Object.keys(rRow).reduce(function(s,k){return s+(rRow[k]||0);},0);
+
+          // G: cycle/pattern detection (length 3-5)
+          var cvotes={};
+          for(var d5=0;d5<10;d5++) cvotes[d5]=0;
+          if(nums.length>=10){
+              for(var cLen=3;cLen<=5;cLen++){
+                  var tail=nums.slice(0,cLen), matches=0;
+                  for(var ci=cLen;ci<nums.length-cLen;ci++){
+                      var ok=true;
+                      for(var cj=0;cj<cLen;cj++){if(nums[ci+cj]!==tail[cLen-1-cj]){ok=false;break;}}
+                      if(ok){var na=nums[ci-1];if(!isNaN(na))cvotes[na]+=(6-cLen);matches++;if(matches>=3)break;}
+                  }
               }
-              var e10=Math.round(10/rangeSize);
-              var e20=Math.round(20/rangeSize);
-              if (f10[d3]===0)          sc+=18;
-              else if (f10[d3]>e10+1)   sc-=12*(f10[d3]-e10-1);
-              if (f20[d3]===0)          sc+=15;
-              else if (f20[d3]>e20+2)   sc-=8*(f20[d3]-e20-2);
-              if (d3===last1) sc=Math.max(1,sc-70);
-              scores.push({d:d3, sc:Math.max(1,sc)});
+          }
+          var ctot=Object.keys(cvotes).reduce(function(s,k){return s+cvotes[k];},0);
+
+          // H: color-cluster momentum (0,5=Violet 1,3,7,9=Green 2,4,6,8=Red)
+          var colOf=[2,1,0,1,0,2,0,1,0,1];
+          var cCnt=[0,0,0],cRec=[0,0,0];
+          for(var ci2=0;ci2<Math.min(10,nums.length);ci2++){cCnt[colOf[nums[ci2]]]++;if(ci2<5)cRec[colOf[nums[ci2]]]++;}
+          var hotC=-1,coldC=-1;
+          for(var cc=0;cc<3;cc++){if(cRec[cc]>=3){hotC=cc;break;}}
+          for(var cc2=0;cc2<3;cc2++){if(cRec[cc2]===0&&cCnt[cc2]>=1){coldC=cc2;break;}}
+
+          // I: volatility
+          var uniq10=0,s10={};
+          for(var vi2=0;vi2<Math.min(10,nums.length);vi2++){if(!s10[nums[vi2]]){s10[nums[vi2]]=true;uniq10++;}}
+          var vol=uniq10/Math.min(10,nums.length);
+          var mTr=vol>0.8?0.5:1.0, fTr=vol>0.8?1.5:1.0;
+
+          var scores=[], lhits={};
+          for(var d6=0;d6<10;d6++) lhits[d6]=0;
+
+          for(var d3=0;d3<10;d3++){
+              if(d3<sizeMin||d3>sizeMax){scores.push({d:d3,sc:0});continue;}
+              var sc=50;
+              // A
+              if(bTot>0){var aS=Math.round(((bRow[d3]||0)/bTot)*90*mTr);sc+=aS;if(aS>=18)lhits[d3]++;}
+              // B
+              if(uTot>0){var bS=Math.round(((uRow[d3]||0)/uTot)*60*mTr);sc+=bS;if(bS>=12)lhits[d3]++;}
+              // C
+              var p=pos2[d3];
+              if(p.length===0){sc+=40;lhits[d3]++;}
+              else if(p.length>=2){
+                  var gs=[];for(var gi=0;gi<p.length-1;gi++)gs.push(p[gi+1]-p[gi]);
+                  var ag=gs.reduce(function(s,g){return s+g;},0)/gs.length,or2=ag>0?p[0]/ag:1;
+                  if(or2>=2.0){sc+=40;lhits[d3]++;}else if(or2>=1.5){sc+=25;lhits[d3]++;}
+                  else if(or2>=1.1)sc+=10;else if(or2<0.5)sc-=20;
+              }else{
+                  var since=p[0];
+                  if(since===0)sc-=50;else if(since===1)sc-=25;
+                  else if(since>=10){sc+=25;lhits[d3]++;}else if(since>=5)sc+=12;
+              }
+              // D
+              var e10=Math.round(10/rangeSize),e20=Math.round(20/rangeSize);
+              if(f10[d3]===0){sc+=Math.round(18*fTr);lhits[d3]++;}else if(f10[d3]>e10+1)sc-=12*(f10[d3]-e10-1);
+              if(f20[d3]===0){sc+=Math.round(15*fTr);lhits[d3]++;}else if(f20[d3]>e20+2)sc-=8*(f20[d3]-e20-2);
+              // E
+              if(d3===last1)sc=Math.max(1,sc-70);
+              // F
+              if(rTot>0){var fS=Math.round(((rRow[d3]||0)/rTot)*50);sc+=fS;if(fS>=15)lhits[d3]++;}
+              // G
+              if(ctot>0){var gS=Math.round((cvotes[d3]/ctot)*35);sc+=gS;if(gS>=10)lhits[d3]++;}
+              // H
+              if(hotC>=0&&colOf[d3]===hotC)sc-=15;
+              if(coldC>=0&&colOf[d3]===coldC){sc+=20;lhits[d3]++;}
+              // J: consensus
+              if(lhits[d3]>=3)sc+=30;else if(lhits[d3]>=2)sc+=12;
+              scores.push({d:d3,sc:Math.max(1,sc)});
           }
           scores.sort(function(a,b){return b.sc-a.sc;});
           var ranked=scores.filter(function(s){return s.sc>0;});
-          while (ranked.length<3) ranked.push({d:sizeMin+1,sc:1});
-
-          var s1=ranked[0].sc, s2=ranked[1].sc, s3=ranked[2].sc, stot=s1+s2+s3;
+          while(ranked.length<3)ranked.push({d:sizeMin+1,sc:1});
+          var s1=ranked[0].sc,s2=ranked[1].sc,s3=ranked[2].sc,stot=s1+s2+s3;
           var cert=s1/stot;
-          var p1=Math.round(s1/stot*100), p2=Math.round(s2/stot*100), p3=Math.max(5,100-p1-p2);
-          if (p1<p2+8) p1=p2+8; if (p2<10) p2=10;
-          var rl = cert>=0.65 ? ['SURE SHOT','BACKUP 2','BACKUP 3'] : ['SURE SHOT','TRAIL 2','TRAIL 3'];
+          var p1=Math.round(s1/stot*100),p2=Math.round(s2/stot*100),p3=Math.max(5,100-p1-p2);
+          if(p1<p2+8)p1=p2+8;if(p2<10)p2=10;
+          var rl=cert>=0.65?['SURE SHOT','BACKUP 2','BACKUP 3']:['SURE SHOT','TRAIL 2','TRAIL 3'];
           var res=[
               {number:ranked[0].d,prob:p1,color:DIGIT_COLOR_MAP[ranked[0].d],ballClass:DIGIT_CLASS_MAP[ranked[0].d],rank:rl[0],converging:cert>=0.65},
               {number:ranked[1].d,prob:p2,color:DIGIT_COLOR_MAP[ranked[1].d],ballClass:DIGIT_CLASS_MAP[ranked[1].d],rank:rl[1],converging:cert>=0.65},

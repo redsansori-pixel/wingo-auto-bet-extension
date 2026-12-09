@@ -1973,23 +1973,25 @@
         return (wins/_hudAccWins.length)<0.35;
     }
 
-    // ── NUMBER PRECISION ENGINE v2 ───────────────────────────────────────────
-    // 2nd-order Markov + gap/periodicity analysis + multi-window frequency.
+    // ── NUMBER PRECISION ENGINE v3 ───────────────────────────────────────────
     // Layers: A=2nd-order Markov  B=1st-order Markov  C=overdue gap analysis
     //         D=multi-window freq  E=last-appeared penalty
+    //         F=recency-weighted Markov  G=cycle/pattern detection
+    //         H=color-cluster momentum  I=volatility dampening  J=consensus boost
     function hudBrainCandidates(predictedSize, history, accurate) {
         var nums = [];
         for (var i = 0; i < Math.min(100, (history||[]).length); i++) {
             var n = Number(history[i].number);
             if (!isNaN(n) && n >= 0 && n <= 9) nums.push(n);
         }
-        var last1   = nums.length > 0 ? nums[0] : -1; // most recent
-        var last2   = nums.length > 1 ? nums[1] : -1; // second most recent
+        var last1   = nums.length > 0 ? nums[0] : -1;
+        var last2   = nums.length > 1 ? nums[1] : -1;
+        var last3   = nums.length > 2 ? nums[2] : -1;
         var sizeMin = predictedSize === 'BIG' ? 5 : 0;
         var sizeMax = predictedSize === 'BIG' ? 9 : 4;
+        var rangeSize = sizeMax - sizeMin + 1; // always 5
 
-        // ── Layer A: 2nd-order Markov (bigram context → next) ──
-        // key = last2+'_'+last1, value = {digit: count}
+        // ── Layer A: 2nd-order Markov ──
         var mat2 = {};
         for (var mi = 0; mi < nums.length - 2; mi++) {
             var key2 = nums[mi+2] + '_' + nums[mi+1];
@@ -1997,22 +1999,21 @@
             if (!mat2[key2]) mat2[key2] = {};
             mat2[key2][to2] = (mat2[key2][to2] || 0) + 1;
         }
-        var bigramKey  = (last2 >= 0 && last1 >= 0) ? (last2 + '_' + last1) : '';
-        var bigramRow  = bigramKey ? (mat2[bigramKey] || {}) : {};
-        var bigramTot  = Object.keys(bigramRow).reduce(function(s,k){return s+(bigramRow[k]||0);},0);
+        var bigramKey = (last2 >= 0 && last1 >= 0) ? (last2 + '_' + last1) : '';
+        var bigramRow = bigramKey ? (mat2[bigramKey] || {}) : {};
+        var bigramTot = Object.keys(bigramRow).reduce(function(s,k){return s+(bigramRow[k]||0);},0);
 
-        // ── Layer B: 1st-order Markov (single context → next) ──
+        // ── Layer B: 1st-order Markov ──
         var mat1 = {};
         for (var mi2 = 0; mi2 < nums.length - 1; mi2++) {
             var from1 = nums[mi2+1], to1 = nums[mi2];
             if (!mat1[from1]) mat1[from1] = {};
             mat1[from1][to1] = (mat1[from1][to1] || 0) + 1;
         }
-        var uniRow  = last1 >= 0 ? (mat1[last1] || {}) : {};
-        var uniTot  = Object.keys(uniRow).reduce(function(s,k){return s+(uniRow[k]||0);},0);
+        var uniRow = last1 >= 0 ? (mat1[last1] || {}) : {};
+        var uniTot = Object.keys(uniRow).reduce(function(s,k){return s+(uniRow[k]||0);},0);
 
-        // ── Layer C: Gap / periodicity — is this digit overdue? ──
-        // Find every past position for each digit; compute avg gap; score = currentGap/avgGap
+        // ── Layer C: Gap / periodicity ──
         var positions = {};
         for (var d = 0; d < 10; d++) positions[d] = [];
         for (var ri = 0; ri < nums.length; ri++) positions[nums[ri]].push(ri);
@@ -2020,63 +2021,160 @@
         // ── Layer D: Multi-window frequency ──
         var freq10 = {}, freq20 = {}, freq50 = {};
         for (var d4 = 0; d4 < 10; d4++) { freq10[d4]=0; freq20[d4]=0; freq50[d4]=0; }
-        for (var fi = 0; fi < Math.min(10,  nums.length); fi++) freq10[nums[fi]]++;
-        for (var fi2= 0; fi2< Math.min(20,  nums.length); fi2++) freq20[nums[fi2]]++;
-        for (var fi3= 0; fi3< Math.min(50,  nums.length); fi3++) freq50[nums[fi3]]++;
+        for (var fi = 0; fi < Math.min(10, nums.length); fi++) freq10[nums[fi]]++;
+        for (var fi2 = 0; fi2 < Math.min(20, nums.length); fi2++) freq20[nums[fi2]]++;
+        for (var fi3 = 0; fi3 < Math.min(50, nums.length); fi3++) freq50[nums[fi3]]++;
 
-        // Expected appearances per window (5 digits in size range)
-        var rangeSize = sizeMax - sizeMin + 1; // always 5
+        // ── Layer F: Recency-weighted Markov (last 20 rounds, recent = 3× weight) ──
+        var matR = {};
+        var rWindow = Math.min(20, nums.length - 1);
+        for (var ri2 = 0; ri2 < rWindow; ri2++) {
+            var weight = ri2 < 5 ? 3 : (ri2 < 10 ? 2 : 1); // 5 most recent = 3x
+            var fromR = nums[ri2 + 1], toR = nums[ri2];
+            if (!matR[fromR]) matR[fromR] = {};
+            matR[fromR][toR] = (matR[fromR][toR] || 0) + weight;
+        }
+        var recentRow = last1 >= 0 ? (matR[last1] || {}) : {};
+        var recentTot = Object.keys(recentRow).reduce(function(s,k){return s+(recentRow[k]||0);},0);
+
+        // ── Layer G: Cycle/pattern detection (look for repeating length 3-5 suffix) ──
+        var cycleVotes = {};
+        for (var d5 = 0; d5 < 10; d5++) cycleVotes[d5] = 0;
+        if (nums.length >= 10) {
+            for (var cLen = 3; cLen <= 5; cLen++) {
+                // Check if the last cLen digits match a pattern seen in history
+                var tail = nums.slice(0, cLen);
+                var matches = 0;
+                for (var ci = cLen; ci < nums.length - cLen; ci++) {
+                    var match = true;
+                    for (var cj = 0; cj < cLen; cj++) {
+                        if (nums[ci + cj] !== tail[cLen - 1 - cj]) { match = false; break; }
+                    }
+                    if (match) {
+                        // What came next after this pattern historically?
+                        var nextAfter = nums[ci - 1];
+                        if (!isNaN(nextAfter)) cycleVotes[nextAfter] += (6 - cLen); // shorter=more weight
+                        matches++;
+                        if (matches >= 3) break; // enough evidence
+                    }
+                }
+            }
+        }
+        var cycleTot = Object.keys(cycleVotes).reduce(function(s,k){return s+cycleVotes[k];},0);
+
+        // ── Layer H: Color-cluster momentum ──
+        // 0,5=Violet  1,3,7,9=Green  2,4,6,8=Red
+        var colorOf = [2,1,0,1,0,2,0,1,0,1]; // 0=Violet 1=Green 2=Red
+        var colorCount = [0,0,0]; // last 10 rounds
+        var colorRecent = [0,0,0]; // last 5 rounds
+        for (var ci2 = 0; ci2 < Math.min(10, nums.length); ci2++) {
+            colorCount[colorOf[nums[ci2]]]++;
+            if (ci2 < 5) colorRecent[colorOf[nums[ci2]]]++;
+        }
+        // Find hot color (over-represented in last 5)
+        var hotColor = -1;
+        for (var cc = 0; cc < 3; cc++) {
+            if (colorRecent[cc] >= 3) { hotColor = cc; break; } // 3+ of last 5 same color
+        }
+        // Find cold color (not seen in last 5 but normally expected)
+        var coldColor = -1;
+        for (var cc2 = 0; cc2 < 3; cc2++) {
+            if (colorRecent[cc2] === 0 && colorCount[cc2] >= 1) { coldColor = cc2; break; }
+        }
+
+        // ── Layer I: Volatility index ──
+        // High volatility = no repeats, trust frequency over Markov
+        var uniqueLast10 = 0;
+        var seen10 = {};
+        for (var vi2 = 0; vi2 < Math.min(10, nums.length); vi2++) {
+            if (!seen10[nums[vi2]]) { seen10[nums[vi2]] = true; uniqueLast10++; }
+        }
+        var volatility = uniqueLast10 / Math.min(10, nums.length); // 0.5-1.0 scale
+        var markovTrust = volatility > 0.8 ? 0.5 : 1.0; // high chaos → halve Markov weight
+        var freqTrust   = volatility > 0.8 ? 1.5 : 1.0; // high chaos → boost frequency
 
         // ── Score every digit in the predicted size range ──
         var allScores = [];
+        var layerHits = {}; // track how many layers vote for each digit
+        for (var d3 = 0; d3 < 10; d3++) layerHits[d3] = 0;
+
         for (var d3 = 0; d3 < 10; d3++) {
             if (d3 < sizeMin || d3 > sizeMax) { allScores.push({n:d3, sc:0}); continue; }
 
-            var sc = 50; // neutral base
+            var sc = 50;
 
-            // A: 2nd-order Markov (+90 max — strongest signal)
+            // A: 2nd-order Markov (+90 max)
             if (bigramTot > 0) {
-                sc += Math.round(((bigramRow[d3]||0) / bigramTot) * 90);
+                var aScore = Math.round(((bigramRow[d3]||0) / bigramTot) * 90 * markovTrust);
+                sc += aScore;
+                if (aScore >= 18) layerHits[d3]++;
             }
 
-            // B: 1st-order Markov (+60 max — supporting signal)
+            // B: 1st-order Markov (+60 max)
             if (uniTot > 0) {
-                sc += Math.round(((uniRow[d3]||0) / uniTot) * 60);
+                var bScore = Math.round(((uniRow[d3]||0) / uniTot) * 60 * markovTrust);
+                sc += bScore;
+                if (bScore >= 12) layerHits[d3]++;
             }
 
             // C: Gap overdue analysis
             var pos = positions[d3];
             if (pos.length === 0) {
-                sc += 40; // never appeared: very cold, strong bonus
+                sc += 40;
+                layerHits[d3]++;
             } else if (pos.length >= 2) {
                 var gaps = [];
                 for (var gi = 0; gi < pos.length-1; gi++) gaps.push(pos[gi+1]-pos[gi]);
                 var avgGap = gaps.reduce(function(s,g){return s+g;},0) / gaps.length;
-                var currentGap = pos[0]; // rounds since last seen
+                var currentGap = pos[0];
                 var overdueRatio = avgGap > 0 ? currentGap / avgGap : 1;
-                if      (overdueRatio >= 2.0) sc += 40; // very overdue
-                else if (overdueRatio >= 1.5) sc += 25;
-                else if (overdueRatio >= 1.1) sc += 10;
-                else if (overdueRatio < 0.5)  sc -= 20; // appeared very recently
+                if      (overdueRatio >= 2.0) { sc += 40; layerHits[d3]++; }
+                else if (overdueRatio >= 1.5) { sc += 25; layerHits[d3]++; }
+                else if (overdueRatio >= 1.1)   sc += 10;
+                else if (overdueRatio < 0.5)    sc -= 20;
             } else {
-                // only one appearance in history
                 var since = pos[0];
-                if      (since === 0) sc -= 50; // just appeared
+                if      (since === 0) sc -= 50;
                 else if (since === 1) sc -= 25;
-                else if (since >= 10) sc += 25;
-                else if (since >= 5)  sc += 12;
+                else if (since >= 10) { sc += 25; layerHits[d3]++; }
+                else if (since >= 5)    sc += 12;
             }
 
             // D: Multi-window frequency
-            var exp10 = Math.round(10 / rangeSize); // ~2 per 10 rounds
-            var exp20 = Math.round(20 / rangeSize); // ~4 per 20 rounds
-            if (freq10[d3] === 0)              sc += 18; // missed window
-            else if (freq10[d3] > exp10+1)     sc -= 12 * (freq10[d3] - exp10 - 1);
-            if (freq20[d3] === 0)              sc += 15;
-            else if (freq20[d3] > exp20+2)     sc -= 8  * (freq20[d3] - exp20 - 2);
+            var exp10 = Math.round(10 / rangeSize);
+            var exp20 = Math.round(20 / rangeSize);
+            if (freq10[d3] === 0)          { sc += Math.round(18 * freqTrust); layerHits[d3]++; }
+            else if (freq10[d3] > exp10+1)   sc -= 12 * (freq10[d3] - exp10 - 1);
+            if (freq20[d3] === 0)          { sc += Math.round(15 * freqTrust); layerHits[d3]++; }
+            else if (freq20[d3] > exp20+2)   sc -= 8  * (freq20[d3] - exp20 - 2);
 
-            // E: Never repeat the exact last number
+            // E: Never repeat exact last number
             if (d3 === last1) sc = Math.max(1, sc - 70);
+
+            // F: Recency-weighted Markov (+50 max)
+            if (recentTot > 0) {
+                var fScore = Math.round(((recentRow[d3]||0) / recentTot) * 50);
+                sc += fScore;
+                if (fScore >= 15) layerHits[d3]++;
+            }
+
+            // G: Cycle/pattern vote (+35 max)
+            if (cycleTot > 0) {
+                var gScore = Math.round((cycleVotes[d3] / cycleTot) * 35);
+                sc += gScore;
+                if (gScore >= 10) layerHits[d3]++;
+            }
+
+            // H: Color-cluster momentum
+            var dColor = colorOf[d3];
+            if (hotColor >= 0 && dColor === hotColor)   sc -= 15; // hot color likely to cool
+            if (coldColor >= 0 && dColor === coldColor)  { sc += 20; layerHits[d3]++; } // cold color due
+
+            // I: Already applied via markovTrust/freqTrust multipliers above
+
+            // J: Multi-layer consensus boost
+            if (layerHits[d3] >= 3) sc += 30;
+            else if (layerHits[d3] >= 2) sc += 12;
 
             allScores.push({n: d3, sc: Math.max(1, sc)});
         }
@@ -2194,7 +2292,7 @@
         var _srvLabel = usingServer
             ? ('🌐 SERVER AI' + _tierBadge)
             : (_apiStatus === 'loading' ? '📡 Connecting to Server...'
-            :                            '🧠 LOCAL AI'));
+            :                            '🧠 LOCAL AI');
 
         // ── Smart Money Signal Strength ──
         var consensusCount = det.consensusCount || 0;
