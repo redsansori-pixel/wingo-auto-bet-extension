@@ -262,142 +262,293 @@ document.addEventListener('DOMContentLoaded', () =>
       }
 
       // ============================================================
-      // SMART AI ADAPTIVE BRAIN v1.0
-      // Pattern rules from official colour trading methodology
-      // ============================================================
+      // ================================================================
+      // SMART AI ADAPTIVE BRAIN v2.0
+      // Multi-layer: neutral pattern + pebble-path + stability lock
+      // Anti-bet digit ranking \u00B7 Distinct top-3 \u00B7 Oscillation trap
+      // ================================================================
       var BRAIN_PATTERNS = [
-          { name: '1A1B', cycle: [1,1] },
-          { name: '2A2B', cycle: [2,2] },
-          { name: '3A3B', cycle: [3,3] },
-          { name: '4A4B', cycle: [4,4] },
-          { name: '1A2B', cycle: [1,2] },
-          { name: '2A1B', cycle: [2,1] },
-          { name: '1A3B', cycle: [1,3] },
-          { name: '3A1B', cycle: [3,1] },
-          { name: '3A2B', cycle: [3,2] },
-          { name: '2A3B', cycle: [2,3] },
-          { name: '4A1B', cycle: [4,1] },
-          { name: '4A2B', cycle: [4,2] },
-          { name: '4A3B', cycle: [4,3] },
-          { name: '5A1B', cycle: [5,1] },
+          { name: '1A1B', cycle: [1,1] }, { name: '2A2B', cycle: [2,2] },
+          { name: '3A3B', cycle: [3,3] }, { name: '4A4B', cycle: [4,4] },
+          { name: '1A2B', cycle: [1,2] }, { name: '2A1B', cycle: [2,1] },
+          { name: '1A3B', cycle: [1,3] }, { name: '3A1B', cycle: [3,1] },
+          { name: '3A2B', cycle: [3,2] }, { name: '2A3B', cycle: [2,3] },
+          { name: '4A1B', cycle: [4,1] }, { name: '4A2B', cycle: [4,2] },
+          { name: '4A3B', cycle: [4,3] }, { name: '5A1B', cycle: [5,1] },
       ];
       var BRAIN_DIGIT_COLOR  = ['V+Red','Green','Red','Green','Red','V+Grn','Red','Green','Red','Green'];
-      var BRAIN_DIGIT_CLASS  = ['ball-dual-green','ball-green','ball-red','ball-green','ball-red','ball-dual-green','ball-red','ball-green','ball-red','ball-green'];
+      var BRAIN_DIGIT_CLASS  = ['ball-dual-green','ball-green','ball-red','ball-green','ball-red',
+                                 'ball-dual-green','ball-red','ball-green','ball-red','ball-green'];
 
+      // --- persistent stability state (survives re-renders in same popup session) ---
+      var _brainLockBuf  = [];   // last 7 raw predicted sizes for oscillation detection
+      var _brainAccWins  = [];   // last 20 boolean win flags from evaluationLog
+      var _brainLastSize = null; // last committed prediction size
+
+      // \u2500\u2500 Layer 0: helpers \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
       function brainGetSizes(history) {
           if (!Array.isArray(history)) return [];
-          return history.map(function(h) { return h.size; }).filter(function(s) { return s === 'BIG' || s === 'SMALL'; });
+          return history.map(function(h){ return h.size; })
+                        .filter(function(s){ return s === 'BIG' || s === 'SMALL'; });
       }
-
       function brainGetStreak(sizes) {
-          if (!sizes.length) return 0;
           var s = 1;
-          for (var i = 1; i < sizes.length; i++) {
-              if (sizes[i] === sizes[0]) s++; else break;
-          }
+          for (var i = 1; i < sizes.length; i++) { if (sizes[i] === sizes[0]) s++; else break; }
           return s;
       }
+      function brainOpp(side) { return side === 'BIG' ? 'SMALL' : 'BIG'; }
 
-      function brainScorePattern(sizes, cycle, phase) {
-          var cycleLen = cycle[0] + cycle[1];
-          var refSide  = sizes[0];
-          var oppSide  = refSide === 'BIG' ? 'SMALL' : 'BIG';
-          var matches  = 0, total = 0;
-          var maxCheck = Math.min(sizes.length, cycleLen * 4);
-          for (var i = 0; i < maxCheck; i++) {
-              var posInCycle = (phase + i) % cycleLen;
-              var expected   = posInCycle < cycle[0] ? refSide : oppSide;
-              if (sizes[i] === expected) matches++;
-              total++;
-          }
-          return total > 0 ? matches / total : 0;
-      }
-
-      function brainDetectPattern(sizes) {
-          if (!sizes || sizes.length < 3) {
-              return { name: 'LOADING', confidence: 0, nextSize: null, posStr: 'Need 3+ rounds' };
-          }
-          var streak = brainGetStreak(sizes);
-          if (streak >= 6) {
-              return { name: 'LONG RUN', confidence: 72,
-                  nextSize: sizes[0] === 'BIG' ? 'SMALL' : 'BIG',
-                  posStr: streak + '\xD7 ' + sizes[0] + ' \u2192 BREAK' };
-          }
-          var bestScore = 0, bestPat = null, bestPhase = 0;
-          for (var pi = 0; pi < BRAIN_PATTERNS.length; pi++) {
-              var pat = BRAIN_PATTERNS[pi];
-              var cycleLen = pat.cycle[0] + pat.cycle[1];
-              if (sizes.length < cycleLen) continue;
-              for (var phase = 0; phase < cycleLen; phase++) {
-                  var score = brainScorePattern(sizes, pat.cycle, phase);
-                  if (score > bestScore) { bestScore = score; bestPat = pat; bestPhase = phase; }
+      // \u2500\u2500 Layer 1: neutral pattern scoring \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+      // Tests BOTH orientations (A=BIG and A=SMALL) so there is no anchor-bias
+      // toward the most recent result. Returns best score, next size, phase info.
+      function brainScoreNeutral(sizes, cycle) {
+          var cLen = cycle[0] + cycle[1];
+          var maxChk = Math.min(sizes.length, cLen * 5);
+          var bestSc = 0, bestNext = null, bestPhLabel = '';
+          for (var orient = 0; orient < 2; orient++) {
+              var sA = orient === 0 ? 'BIG' : 'SMALL';
+              var sB = orient === 0 ? 'SMALL' : 'BIG';
+              for (var ph = 0; ph < cLen; ph++) {
+                  var m = 0;
+                  for (var i = 0; i < maxChk; i++) {
+                      var exp = ((ph + i) % cLen) < cycle[0] ? sA : sB;
+                      if (sizes[i] === exp) m++;
+                  }
+                  var sc = maxChk > 0 ? m / maxChk : 0;
+                  if (sc > bestSc) {
+                      bestSc = sc;
+                      var nph = ph === 0 ? cLen - 1 : ph - 1;
+                      bestNext = nph < cycle[0] ? sA : sB;
+                      bestPhLabel = 'Ph' + (ph + 1) + '/' + cLen;
+                  }
               }
           }
-          if (!bestPat || bestScore < 0.6) {
-              return { name: 'FORMING', confidence: 50, nextSize: sizes[0], posStr: 'Pattern detecting...' };
+          return { score: bestSc, nextSize: bestNext, label: bestPhLabel };
+      }
+
+      // \u2500\u2500 Layer 2: pebble-path rhythm \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+      // Locates transition points, computes average gap, predicts flip/hold
+      function brainPebblePath(sizes) {
+          var trans = [];
+          for (var i = 1; i < sizes.length; i++) if (sizes[i] !== sizes[i-1]) trans.push(i);
+          if (trans.length < 2) return null;
+          var gaps = [];
+          for (var t = 1; t < trans.length; t++) gaps.push(trans[t] - trans[t-1]);
+          var avg = gaps.reduce(function(s,g){return s+g;},0) / gaps.length;
+          var dist = sizes.length - trans[trans.length-1] - 1;
+          var flipDue = dist >= Math.round(avg * 0.80);
+          return { signal: flipDue ? 'FLIP' : 'HOLD',
+                   strength: flipDue ? Math.min(0.86, 0.52 + dist/(avg*2)) : 0.60,
+                   avgGap: Math.round(avg*10)/10 };
+      }
+
+      // \u2500\u2500 Layer 3: parity pressure \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+      // If one side is >65% of last 20, predict the other (mean reversion)
+      function brainParity(sizes) {
+          var w = sizes.slice(0, 20);
+          var bigPct = w.filter(function(s){return s==='BIG';}).length / (w.length||1);
+          if (bigPct > 0.65) return { signal: 'FLIP_TO_SMALL', strength: bigPct };
+          if (bigPct < 0.35) return { signal: 'FLIP_TO_BIG',   strength: 1-bigPct };
+          return { signal: 'NEUTRAL', strength: 0.5 };
+      }
+
+      // \u2500\u2500 Core detect: merges all layers \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+      function brainDetectPattern(sizes) {
+          if (!sizes || sizes.length < 3)
+              return { name: 'LOADING', confidence: 0, nextSize: null, posStr: 'Need 3+', accurate: false };
+
+          var streak = brainGetStreak(sizes);
+          // Long-run trap: 7+ same side must break
+          if (streak >= 7)
+              return { name: 'LONG RUN', confidence: 80,
+                       nextSize: brainOpp(sizes[0]),
+                       posStr: streak + '\xD7 \u2192 BREAK', accurate: true };
+
+          // Layer 1: patterns
+          var bestScore = 0, bestPat = null, bestNext = null, bestLabel = '';
+          for (var pi = 0; pi < BRAIN_PATTERNS.length; pi++) {
+              var pat = BRAIN_PATTERNS[pi];
+              if (sizes.length < pat.cycle[0] + pat.cycle[1]) continue;
+              var r = brainScoreNeutral(sizes, pat.cycle);
+              if (r.score > bestScore) { bestScore = r.score; bestPat = pat; bestNext = r.nextSize; bestLabel = r.label; }
           }
-          var cLen = bestPat.cycle[0] + bestPat.cycle[1];
-          var nextPhase = bestPhase === 0 ? cLen - 1 : bestPhase - 1;
-          var nextSize  = nextPhase < bestPat.cycle[0] ? sizes[0] : (sizes[0] === 'BIG' ? 'SMALL' : 'BIG');
+          var patOk = bestPat && bestScore >= 0.62;
+
+          // Layer 2: pebble
+          var pebble = brainPebblePath(sizes);
+          // Layer 3: parity
+          var parity = brainParity(sizes);
+
+          // Merge signals with weights
+          var votes = { BIG: 0, SMALL: 0 };
+          if (patOk) {
+              votes[bestNext] += bestScore * 60;
+          }
+          if (pebble) {
+              var pebSide = pebble.signal === 'FLIP' ? brainOpp(sizes[0]) : sizes[0];
+              votes[pebSide] += pebble.strength * 30;
+          }
+          if (parity.signal === 'FLIP_TO_SMALL') votes['SMALL'] += parity.strength * 10;
+          if (parity.signal === 'FLIP_TO_BIG')   votes['BIG']   += parity.strength * 10;
+          // streak momentum as tiebreaker
+          if (streak >= 4) votes[brainOpp(sizes[0])] += 5;
+          else             votes[sizes[0]]            += 3;
+
+          var finalSize = votes['BIG'] >= votes['SMALL'] ? 'BIG' : 'SMALL';
+          var totalVotes = votes['BIG'] + votes['SMALL'];
+          var margin = totalVotes > 0 ? Math.abs(votes['BIG'] - votes['SMALL']) / totalVotes : 0;
+          var finalConf = Math.round(Math.min(89, 50 + margin * 80));
+
           return {
-              name: bestPat.name,
-              confidence: Math.round(Math.min(90, bestScore * 100)),
-              nextSize: nextSize,
-              posStr: 'Pos ' + (bestPhase + 1) + '/' + cLen
+              name:       patOk ? bestPat.name : (pebble ? 'PEBBLE-\u03B8' : 'MOMENTUM'),
+              confidence: finalConf,
+              nextSize:   finalSize,
+              posStr:     patOk ? (Math.round(bestScore*100) + '% \u00B7 ' + bestLabel)
+                                : (pebble ? pebble.signal + ' avg' + pebble.avgGap : 'Streak ' + streak + '\xD7'),
+              accurate:   finalConf >= 63
           };
       }
 
-      function brainGetCandidates(predictedSize, history) {
-          // Anti-bet: platform picks minimum-bet digit (from tiranga source analysis)
-          // Players over-bet: 0 (violet), 1, 5 (violet), 7, 9
-          // Platform favours: 2, 4 (SMALL) or 6, 8 (BIG)
+      // \u2500\u2500 Stability lock \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+      // Prevents oscillation. If 3+ same in a row \u2192 LOCKED (absolute).
+      // If alternating every round \u2192 STABLE (use longer-window dominant side).
+      function brainStabilize(rawSize, rawConf) {
+          if (!rawSize) return { size: _brainLastSize || 'BIG', conf: rawConf, status: 'FORMING' };
+          _brainLockBuf.unshift(rawSize);
+          if (_brainLockBuf.length > 7) _brainLockBuf.length = 7;
+
+          // Count leading same entries
+          var lockCnt = 1;
+          for (var i = 1; i < _brainLockBuf.length; i++) {
+              if (_brainLockBuf[i] === rawSize) lockCnt++; else break;
+          }
+          if (lockCnt >= 3) {
+              _brainLastSize = rawSize;
+              return { size: rawSize, conf: Math.min(92, rawConf + 8), status: 'LOCKED' };
+          }
+
+          // Detect rapid oscillation (alternating every step)
+          if (_brainLockBuf.length >= 4) {
+              var osc = true;
+              for (var j = 0; j < Math.min(4, _brainLockBuf.length-1); j++) {
+                  if (_brainLockBuf[j] === _brainLockBuf[j+1]) { osc = false; break; }
+              }
+              if (osc) {
+                  // Use dominant side in window to pick stable answer
+                  var bc = 0, sc = 0;
+                  for (var k = 0; k < _brainLockBuf.length; k++) {
+                      if (_brainLockBuf[k] === 'BIG') bc++; else sc++;
+                  }
+                  var stable = bc > sc ? 'BIG' : (sc > bc ? 'SMALL' : (_brainLastSize || rawSize));
+                  _brainLastSize = stable;
+                  return { size: stable, conf: Math.max(54, rawConf - 10), status: 'STABLE' };
+              }
+          }
+
+          _brainLastSize = rawSize;
+          return { size: rawSize, conf: rawConf, status: rawConf >= 63 ? 'ACTIVE' : 'FORMING' };
+      }
+
+      // \u2500\u2500 Accuracy feedback \u2192 contrarian trap \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+      // If win-rate drops below 35% over last 12, invert prediction (server trap).
+      function brainUpdateAccLog(evalLog) {
+          if (!Array.isArray(evalLog) || !evalLog.length) return;
+          _brainAccWins = evalLog.slice(0, 20).map(function(e){ return !!e.isWin; });
+      }
+      function brainShouldContrarian() {
+          if (_brainAccWins.length < 8) return false;
+          var wins = _brainAccWins.filter(function(w){return w;}).length;
+          return (wins / _brainAccWins.length) < 0.35;
+      }
+
+      // \u2500\u2500 Distinct digit candidates \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+      // BIG pool 5-9: 6>8>5>9>7 (anti-bet from Tiranga source math)
+      // SMALL pool 0-4: 2>4>3>1>0
+      // All 3 ranks are ALWAYS distinct digits; recent-appearance penalty applied.
+      // If inaccurate mode \u2192 flatten weights for safer spread.
+      function brainGetCandidates(predictedSize, history, accurate) {
           var recentNums = [];
-          for (var i = 0; i < Math.min(3, (history || []).length); i++) {
-              if (history[i].number !== null && history[i].number !== undefined) recentNums.push(Number(history[i].number));
+          for (var i = 0; i < Math.min(5, (history||[]).length); i++) {
+              if (history[i].number !== null && history[i].number !== undefined)
+                  recentNums.push(Number(history[i].number));
           }
-          var pool, weights;
+          var pool, bw;
           if (predictedSize === 'BIG') {
-              pool = [6, 8, 5, 9, 7]; weights = [38, 28, 18, 10, 6];
+              pool = [6, 8, 5, 9, 7];
+              bw   = [42, 28, 16, 10, 4];
           } else {
-              pool = [2, 4, 3, 1, 0]; weights = [38, 28, 18, 10, 6];
+              pool = [2, 4, 3, 1, 0];
+              bw   = [42, 28, 16, 10, 4];
           }
+          // Recent-appearance penalty (last result = -28, 2nd = -18, 3rd-5th = -10)
+          var w = bw.slice();
           for (var j = 0; j < pool.length; j++) {
-              if (recentNums.indexOf(pool[j]) !== -1) weights[j] = Math.max(2, weights[j] - 20);
+              var ri = recentNums.indexOf(pool[j]);
+              if (ri === 0)      w[j] = Math.max(2, w[j] - 28);
+              else if (ri === 1) w[j] = Math.max(2, w[j] - 18);
+              else if (ri >= 2)  w[j] = Math.max(2, w[j] - 10);
           }
-          var combined = pool.map(function(n, idx) { return { n: n, w: weights[idx] }; });
-          combined.sort(function(a, b) { return b.w - a.w; });
-          var totalW = combined.reduce(function(s, c) { return s + c.w; }, 0);
-          return combined.slice(0, 3).map(function(c) {
-              return { number: c.n, prob: Math.round(c.w / totalW * 100),
+          // Inaccurate mode: flatten so spread is wider, avoid crowding rank 1
+          if (!accurate) {
+              var avg = w.reduce(function(s,x){return s+x;},0) / w.length;
+              w = w.map(function(x){ return x * 0.55 + avg * 0.45; });
+          }
+          var combined = pool.map(function(n, idx){ return { n: n, w: w[idx] }; });
+          combined.sort(function(a, b){ return b.w - a.w; });
+          // Guarantee 3 distinct digits (pool is already unique, this is a safety net)
+          var seen = {}, top3 = [];
+          for (var k = 0; k < combined.length && top3.length < 3; k++) {
+              if (!seen[combined[k].n]) { seen[combined[k].n] = true; top3.push(combined[k]); }
+          }
+          var tot = top3.reduce(function(s,c){return s+c.w;},0);
+          return top3.map(function(c){
+              return { number: c.n, prob: Math.round(c.w/tot*100),
                        color: BRAIN_DIGIT_COLOR[c.n], ballClass: BRAIN_DIGIT_CLASS[c.n] };
           });
       }
 
+      // \u2500\u2500 Main compute \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
       function computeBrainPrediction(history) {
-          var sizes  = brainGetSizes(history);
-          var result = brainDetectPattern(sizes);
-          var candidates = result.nextSize ? brainGetCandidates(result.nextSize, history) : [];
+          var sizes = brainGetSizes(history);
+          var raw   = brainDetectPattern(sizes);
+
+          // Update accuracy tracker from live evaluation log
+          if (val && val.evaluationLog) brainUpdateAccLog(val.evaluationLog);
+
+          // Contrarian inversion when server is trapping predictions
+          var rawSize = raw.nextSize || (sizes[0] ? brainOpp(sizes[0]) : 'BIG');
+          if (brainShouldContrarian() && rawSize)
+              rawSize = brainOpp(rawSize);
+
+          var locked   = brainStabilize(rawSize, raw.confidence);
+          var accurate = locked.status === 'LOCKED' || (raw.accurate && locked.status === 'ACTIVE');
+          var cands    = locked.size ? brainGetCandidates(locked.size, history, accurate) : [];
+
           var dotsHtml = '';
-          for (var i = Math.min(sizes.length - 1, 9); i >= 0; i--) {
-              dotsHtml += '<span class="brain-dot brain-dot-' + (sizes[i] === 'BIG' ? 'big' : 'small') + '">' +
-                          (sizes[i] === 'BIG' ? 'B' : 'S') + '</span>';
-          }
+          for (var i = Math.min(sizes.length-1, 9); i >= 0; i--)
+              dotsHtml += '<span class="brain-dot brain-dot-' + (sizes[i]==='BIG'?'big':'small') + '">' +
+                          (sizes[i]==='BIG'?'B':'S') + '</span>';
+
+          var badge = locked.status === 'LOCKED'  ? '\uD83D\uDD12 LOCKED'  :
+                      locked.status === 'STABLE'   ? '\u2696 STABLE'   :
+                      accurate                      ? '\u2705 ACTIVE'   : '\uD83D\uDD04 FORMING';
+
           return {
-              patternName: result.name,
-              patternPos:  result.posStr,
-              nextSize:    result.nextSize,
-              confidence:  result.confidence,
-              candidates:  candidates,
-              dotsHtml:    dotsHtml,
-              strategyText: result.nextSize
-                  ? '\u26A1 ' + result.name + ' ' + result.posStr + ' \u2192 ' + result.nextSize
-                  : 'Autonomous adaptive pattern tracking active...'
+              patternName:  raw.name,
+              patternPos:   raw.posStr,
+              nextSize:     locked.size,
+              confidence:   locked.conf,
+              candidates:   cands,
+              dotsHtml:     dotsHtml,
+              accurate:     accurate,
+              status:       locked.status,
+              strategyText: badge + '  \u00B7  ' + raw.name + '  \u00B7  ' + locked.size + '  \u00B7  ' + locked.conf + '%'
           };
       }
 
       function renderBrainPrediction(history) {
           var brain = computeBrainPrediction(history);
-          var el = function(id) { return document.getElementById(id); };
+          var el = function(id){ return document.getElementById(id); };
           var patName = el('brainPatternName'), patPos = el('brainPatternPos');
           var dots    = el('brainDots');
           var predSize= el('brainPredSize'), predConf = el('brainPredConf');
@@ -413,21 +564,21 @@ document.addEventListener('DOMContentLoaded', () =>
           if (predConf) predConf.textContent = (brain.confidence || 0) + '%';
           if (reason)   reason.textContent   = brain.strategyText || '';
           for (var r = 0; r < 3; r++) {
-              var c = brain.candidates[r];
-              var num   = el('brainNum'   + (r+1));
-              var prob  = el('brainProb'  + (r+1));
-              var color = el('brainColor' + (r+1));
+              var c    = brain.candidates[r];
+              var num  = el('brainNum'   + (r+1));
+              var prob = el('brainProb'  + (r+1));
+              var col  = el('brainColor' + (r+1));
               if (!num) continue;
               if (c) {
-                  num.textContent   = c.number;
-                  num.className     = 'brain-rank-num ' + (c.ballClass || 'ball-muted');
-                  if (prob)  prob.textContent  = c.prob + '%';
-                  if (color) color.textContent = c.color;
+                  num.textContent  = c.number;
+                  num.className    = 'brain-rank-num ' + (c.ballClass || 'ball-muted');
+                  if (prob) prob.textContent = c.prob + '%';
+                  if (col)  col.textContent  = c.color;
               } else {
-                  num.textContent   = '?';
-                  num.className     = 'brain-rank-num ball-muted';
-                  if (prob)  prob.textContent  = '--%';
-                  if (color) color.textContent = '--';
+                  num.textContent  = '?';
+                  num.className    = 'brain-rank-num ball-muted';
+                  if (prob) prob.textContent = '--%';
+                  if (col)  col.textContent  = '--';
               }
           }
       }

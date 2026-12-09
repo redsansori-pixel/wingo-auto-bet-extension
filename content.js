@@ -1794,7 +1794,11 @@
     }
 
 
-    // ── Smart AI Adaptive Brain v1.0 — HUD ──────────────────────────────────
+    // ================================================================
+    // SMART AI ADAPTIVE BRAIN v2.0 — HUD
+    // Same multi-layer engine as popup: neutral pattern + pebble-path
+    // + stability lock + contrarian trap + distinct digit ranking
+    // ================================================================
     var HUD_BRAIN_PATTERNS = [
         { name: '1A1B', cycle: [1,1] }, { name: '2A2B', cycle: [2,2] },
         { name: '3A3B', cycle: [3,3] }, { name: '4A4B', cycle: [4,4] },
@@ -1805,101 +1809,179 @@
         { name: '4A3B', cycle: [4,3] }, { name: '5A1B', cycle: [5,1] },
     ];
     var HUD_DIGIT_COLOR = ['V+Red','Grn','Red','Grn','Red','V+Grn','Red','Grn','Red','Grn'];
-    var HUD_ANTI_BIG  = [6,8,5,9,7];
-    var HUD_ANTI_SMALL = [2,4,3,1,0];
+    var _hudLockBuf = [], _hudLastSize = null, _hudAccWins = [];
+
+    function _hudOpp(s) { return s === 'BIG' ? 'SMALL' : 'BIG'; }
 
     function hudBrainGetSizes(history) {
-        return history.map(r => (Number(r.number) >= 5 ? 'B' : 'S'));
+        return history.map(function(r){ return r.size === 'BIG' ? 'BIG' : (r.size === 'SMALL' ? 'SMALL' : (Number(r.number)>=5?'BIG':'SMALL')); })
+                      .filter(function(s){ return s==='BIG'||s==='SMALL'; });
     }
-    function hudBrainScorePattern(sizes, cycle) {
-        var len = cycle[0] + cycle[1];
-        var best = 0;
-        for (var ph = 0; ph < len; ph++) {
-            var match = 0, total = 0;
-            for (var i = 0; i < sizes.length && i < 20; i++) {
-                var pos = (ph + i) % len;
-                var exp = pos < cycle[0] ? 'B' : 'S';
-                if (sizes[i] === exp) match++;
-                total++;
+
+    function _hudScoreNeutral(sizes, cycle) {
+        var cLen = cycle[0]+cycle[1], maxChk = Math.min(sizes.length, cLen*5);
+        var bestSc=0, bestNext=null, bestLbl='';
+        for (var orient=0; orient<2; orient++) {
+            var sA=orient===0?'BIG':'SMALL', sB=orient===0?'SMALL':'BIG';
+            for (var ph=0; ph<cLen; ph++) {
+                var m=0;
+                for (var i=0; i<maxChk; i++) {
+                    var exp=((ph+i)%cLen)<cycle[0]?sA:sB;
+                    if (sizes[i]===exp) m++;
+                }
+                var sc=maxChk>0?m/maxChk:0;
+                if (sc>bestSc) {
+                    bestSc=sc;
+                    var nph=ph===0?cLen-1:ph-1;
+                    bestNext=nph<cycle[0]?sA:sB;
+                    bestLbl='Ph'+(ph+1)+'/'+cLen;
+                }
             }
-            var sc = total > 0 ? match / total : 0;
-            if (sc > best) best = sc;
         }
-        return best;
+        return {score:bestSc, nextSize:bestNext, label:bestLbl};
     }
+
+    function _hudPebblePath(sizes) {
+        var trans=[];
+        for (var i=1;i<sizes.length;i++) if(sizes[i]!==sizes[i-1]) trans.push(i);
+        if (trans.length<2) return null;
+        var gaps=[]; for (var t=1;t<trans.length;t++) gaps.push(trans[t]-trans[t-1]);
+        var avg=gaps.reduce(function(s,g){return s+g;},0)/gaps.length;
+        var dist=sizes.length-trans[trans.length-1]-1;
+        var flip=dist>=Math.round(avg*0.80);
+        return {signal:flip?'FLIP':'HOLD', strength:flip?Math.min(0.86,0.52+dist/(avg*2)):0.60};
+    }
+
+    function _hudParity(sizes) {
+        var w=sizes.slice(0,20);
+        var bp=w.filter(function(s){return s==='BIG';}).length/(w.length||1);
+        if (bp>0.65) return {signal:'FLIP_TO_SMALL',strength:bp};
+        if (bp<0.35) return {signal:'FLIP_TO_BIG',  strength:1-bp};
+        return {signal:'NEUTRAL',strength:0.5};
+    }
+
     function hudBrainDetect(sizes) {
-        var streak = 1;
-        for (var i = 1; i < sizes.length; i++) {
-            if (sizes[i] === sizes[0]) streak++;
-            else break;
+        if (!sizes||sizes.length<3)
+            return {name:'LOADING',conf:0,nextSize:null,posStr:'Need 3+',accurate:false};
+        var streak=1;
+        for (var i=1;i<sizes.length;i++){if(sizes[i]===sizes[0])streak++;else break;}
+        if (streak>=7) return {name:'LONG RUN',conf:80,nextSize:_hudOpp(sizes[0]),posStr:streak+'\xD7→BREAK',accurate:true};
+        var bestSc=0,bestPat=null,bestNext=null,bestLbl='';
+        for (var pi=0;pi<HUD_BRAIN_PATTERNS.length;pi++) {
+            var pat=HUD_BRAIN_PATTERNS[pi];
+            if (sizes.length<pat.cycle[0]+pat.cycle[1]) continue;
+            var r=_hudScoreNeutral(sizes,pat.cycle);
+            if (r.score>bestSc){bestSc=r.score;bestPat=pat;bestNext=r.nextSize;bestLbl=r.label;}
         }
-        if (streak >= 6) return { name: 'LONG RUN', cycle: null, score: 1, pos: streak, next: sizes[0] === 'B' ? 'SMALL' : 'BIG' };
-        var best = null, bestScore = 0;
-        for (var p = 0; p < HUD_BRAIN_PATTERNS.length; p++) {
-            var pat = HUD_BRAIN_PATTERNS[p];
-            var sc = hudBrainScorePattern(sizes, pat.cycle);
-            if (sc > bestScore) { bestScore = sc; best = pat; }
-        }
-        if (!best) return { name: '--', cycle: null, score: 0, pos: 0, next: null };
-        var len2 = best.cycle[0] + best.cycle[1];
-        var ph2 = 0, top = 0;
-        for (var ph = 0; ph < len2; ph++) {
-            var match = 0;
-            for (var i = 0; i < sizes.length && i < 20; i++) {
-                var pos2 = (ph + i) % len2;
-                var exp2 = pos2 < best.cycle[0] ? 'B' : 'S';
-                if (sizes[i] === exp2) match++;
-            }
-            if (match > top) { top = match; ph2 = ph; }
-        }
-        var nextPos = (ph2 + sizes.length) % len2;
-        var nextSize = nextPos < best.cycle[0] ? 'BIG' : 'SMALL';
-        return { name: best.name, cycle: best.cycle, score: bestScore, pos: (sizes.length % len2) + 1, next: nextSize };
+        var patOk=bestPat&&bestSc>=0.62;
+        var pebble=_hudPebblePath(sizes);
+        var parity=_hudParity(sizes);
+        var votes={BIG:0,SMALL:0};
+        if (patOk) votes[bestNext]+=bestSc*60;
+        if (pebble){var ps=pebble.signal==='FLIP'?_hudOpp(sizes[0]):sizes[0]; votes[ps]+=pebble.strength*30;}
+        if (parity.signal==='FLIP_TO_SMALL') votes['SMALL']+=parity.strength*10;
+        if (parity.signal==='FLIP_TO_BIG')   votes['BIG']  +=parity.strength*10;
+        if (streak>=4) votes[_hudOpp(sizes[0])]+=5; else votes[sizes[0]]+=3;
+        var finalSize=votes['BIG']>=votes['SMALL']?'BIG':'SMALL';
+        var tot=votes['BIG']+votes['SMALL'];
+        var margin=tot>0?Math.abs(votes['BIG']-votes['SMALL'])/tot:0;
+        var conf=Math.round(Math.min(89,50+margin*80));
+        return {
+            name: patOk?bestPat.name:(pebble?'PEBBLE':'MOM'),
+            conf: conf, nextSize: finalSize,
+            posStr: patOk?(Math.round(bestSc*100)+'% '+bestLbl):(pebble?pebble.signal:'Sk'+streak),
+            accurate: conf>=63
+        };
     }
-    function hudBrainCandidates(predictedSize, history) {
-        var pool = predictedSize === 'BIG' ? HUD_ANTI_BIG.slice() : HUD_ANTI_SMALL.slice();
-        var recent = history.slice(0, 3).map(r => Number(r.number));
-        var weights = pool.map(d => ({ d: d, w: 100 - (recent.indexOf(d) >= 0 ? 20 : 0) }));
-        weights.sort((a, b) => b.w - a.w);
-        var total = weights.reduce((s, x) => s + x.w, 0);
-        return weights.slice(0, 3).map(x => ({ num: x.d, prob: Math.round(x.w / total * 100), color: HUD_DIGIT_COLOR[x.d] }));
+
+    function _hudStabilize(rawSize, rawConf) {
+        if (!rawSize) return {size:_hudLastSize||'BIG',conf:rawConf,status:'FORMING'};
+        _hudLockBuf.unshift(rawSize);
+        if (_hudLockBuf.length>7) _hudLockBuf.length=7;
+        var lockCnt=1;
+        for (var i=1;i<_hudLockBuf.length;i++){if(_hudLockBuf[i]===rawSize)lockCnt++;else break;}
+        if (lockCnt>=3){_hudLastSize=rawSize;return{size:rawSize,conf:Math.min(92,rawConf+8),status:'LOCKED'};}
+        if (_hudLockBuf.length>=4){
+            var osc=true;
+            for (var j=0;j<Math.min(4,_hudLockBuf.length-1);j++){if(_hudLockBuf[j]===_hudLockBuf[j+1]){osc=false;break;}}
+            if (osc){
+                var bc=0,sc=0;
+                for (var k=0;k<_hudLockBuf.length;k++){if(_hudLockBuf[k]==='BIG')bc++;else sc++;}
+                var stable=bc>sc?'BIG':(sc>bc?'SMALL':(_hudLastSize||rawSize));
+                _hudLastSize=stable;
+                return{size:stable,conf:Math.max(54,rawConf-10),status:'STABLE'};
+            }
+        }
+        _hudLastSize=rawSize;
+        return{size:rawSize,conf:rawConf,status:rawConf>=63?'ACTIVE':'FORMING'};
+    }
+
+    function _hudContrarian() {
+        if (_hudAccWins.length<8) return false;
+        var wins=_hudAccWins.filter(function(w){return w;}).length;
+        return (wins/_hudAccWins.length)<0.35;
+    }
+
+    function hudBrainCandidates(predictedSize, history, accurate) {
+        var recentNums=[];
+        for (var i=0;i<Math.min(5,(history||[]).length);i++){
+            if (history[i].number!==null&&history[i].number!==undefined) recentNums.push(Number(history[i].number));
+        }
+        var pool,bw;
+        if (predictedSize==='BIG'){pool=[6,8,5,9,7];bw=[42,28,16,10,4];}
+        else                      {pool=[2,4,3,1,0]; bw=[42,28,16,10,4];}
+        var w=bw.slice();
+        for (var j=0;j<pool.length;j++){
+            var ri=recentNums.indexOf(pool[j]);
+            if(ri===0)w[j]=Math.max(2,w[j]-28);
+            else if(ri===1)w[j]=Math.max(2,w[j]-18);
+            else if(ri>=2) w[j]=Math.max(2,w[j]-10);
+        }
+        if (!accurate){var avg=w.reduce(function(s,x){return s+x;},0)/w.length; w=w.map(function(x){return x*0.55+avg*0.45;});}
+        var combined=pool.map(function(n,idx){return{n:n,w:w[idx]};});
+        combined.sort(function(a,b){return b.w-a.w;});
+        var seen={},top3=[];
+        for (var k=0;k<combined.length&&top3.length<3;k++){if(!seen[combined[k].n]){seen[combined[k].n]=true;top3.push(combined[k]);}}
+        var tot=top3.reduce(function(s,c){return s+c.w;},0);
+        return top3.map(function(c){return{num:c.n,prob:Math.round(c.w/tot*100),color:HUD_DIGIT_COLOR[c.n]};});
     }
 
     function updateHudBrain(history) {
         var patEl = document.getElementById('hudBrainPattern');
         if (!patEl) return;
-        var posEl   = document.getElementById('hudBrainPos');
-        var dotsEl  = document.getElementById('hudBrainDots');
-        var predEl  = document.getElementById('hudBrainPred');
-        var confEl  = document.getElementById('hudBrainConf');
-        var stratEl = document.getElementById('hudBrainStrat');
-        var n1 = document.getElementById('hudBrainN1'), p1 = document.getElementById('hudBrainP1'), c1 = document.getElementById('hudBrainC1');
-        var n2 = document.getElementById('hudBrainN2'), p2 = document.getElementById('hudBrainP2'), c2 = document.getElementById('hudBrainC2');
-        var n3 = document.getElementById('hudBrainN3'), p3 = document.getElementById('hudBrainP3'), c3 = document.getElementById('hudBrainC3');
-        if (!Array.isArray(history) || history.length < 3) {
-            patEl.textContent = 'LOADING...'; return;
-        }
+        if (!Array.isArray(history)||history.length<3){patEl.textContent='LOADING...';return;}
         var sizes = hudBrainGetSizes(history);
-        var det = hudBrainDetect(sizes);
+        var det   = hudBrainDetect(sizes);
+        var rawSize = det.nextSize || _hudOpp(sizes[0]) || 'BIG';
+        if (_hudContrarian()) rawSize = _hudOpp(rawSize);
+        var locked  = _hudStabilize(rawSize, det.conf);
+        var accurate= locked.status==='LOCKED'||(det.accurate&&locked.status==='ACTIVE');
+        var cands   = hudBrainCandidates(locked.size, history, accurate);
+
+        var badge = locked.status==='LOCKED' ? '🔒' : locked.status==='STABLE' ? '⚖' : accurate ? '✅' : '🔄';
         patEl.textContent = det.name;
-        if (posEl) posEl.textContent = det.cycle ? 'pos ' + det.pos : '';
-        if (dotsEl) dotsEl.textContent = sizes.slice(0, 8).map(s => s === 'B' ? '●' : '○').join('');
-        var predicted = det.next || (sizes[0] === 'B' ? 'SMALL' : 'BIG');
-        var conf = Math.round((det.score || 0.6) * 100);
-        if (predEl) {
-            predEl.textContent = predicted;
-            predEl.style.color = predicted === 'BIG' ? '#EF4444' : '#10B981';
-            predEl.style.borderColor = predicted === 'BIG' ? '#EF4444' : '#10B981';
-            predEl.style.background = predicted === 'BIG' ? 'rgba(239,68,68,.15)' : 'rgba(16,185,129,.15)';
+        var posEl=document.getElementById('hudBrainPos');
+        if (posEl) posEl.textContent = det.posStr;
+        var dotsEl=document.getElementById('hudBrainDots');
+        if (dotsEl) dotsEl.textContent = sizes.slice(0,8).map(function(s){return s==='BIG'?'●':'○';}).join('');
+        var predEl=document.getElementById('hudBrainPred');
+        if (predEl){
+            predEl.textContent=locked.size;
+            predEl.style.color=locked.size==='BIG'?'#EF4444':'#10B981';
+            predEl.style.borderColor=locked.size==='BIG'?'#EF4444':'#10B981';
+            predEl.style.background=locked.size==='BIG'?'rgba(239,68,68,.15)':'rgba(16,185,129,.15)';
         }
-        if (confEl) confEl.textContent = conf + '%';
-        if (stratEl) stratEl.textContent = det.name === 'LONG RUN' ? 'Run break imminent' : 'Pattern ' + det.name;
-        var cands = hudBrainCandidates(predicted, history);
-        var ns = [n1,n2,n3], ps = [p1,p2,p3], cs = [c1,c2,c3];
-        for (var i = 0; i < 3; i++) {
-            if (ns[i]) ns[i].textContent = cands[i] ? cands[i].num : '?';
-            if (ps[i]) ps[i].textContent = cands[i] ? cands[i].prob + '%' : '--%';
-            if (cs[i]) cs[i].textContent = cands[i] ? cands[i].color : '--';
+        var confEl=document.getElementById('hudBrainConf');
+        if (confEl) confEl.textContent=locked.conf+'%';
+        var stratEl=document.getElementById('hudBrainStrat');
+        if (stratEl) stratEl.textContent=badge+' '+det.name+' \xB7 '+locked.conf+'%';
+        var ns=[document.getElementById('hudBrainN1'),document.getElementById('hudBrainN2'),document.getElementById('hudBrainN3')];
+        var ps=[document.getElementById('hudBrainP1'),document.getElementById('hudBrainP2'),document.getElementById('hudBrainP3')];
+        var cs=[document.getElementById('hudBrainC1'),document.getElementById('hudBrainC2'),document.getElementById('hudBrainC3')];
+        for (var i=0;i<3;i++){
+            if(ns[i]) ns[i].textContent=cands[i]?cands[i].num:'?';
+            if(ps[i]) ps[i].textContent=cands[i]?cands[i].prob+'%':'--%';
+            if(cs[i]) cs[i].textContent=cands[i]?cands[i].color:'--';
         }
     }
 
