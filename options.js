@@ -24,8 +24,11 @@ const stake2 = {
     chrome.storage.local.get(['wingoPredApiKey', 'wingoPredDeviceId'], function(r) {
         var el = document.getElementById('optApiKey');
         var did = document.getElementById('optDeviceId');
-        if (el && r.wingoPredApiKey) el.value = r.wingoPredApiKey;
-        if (did) did.textContent = r.wingoPredDeviceId || '(generated on first use)';
+        if (el) {
+            el.value = r.wingoPredApiKey || '';
+            el.placeholder = r.wingoPredApiKey ? 'Key loaded (auto-generated)' : 'Auto-generated on first API call…';
+        }
+        if (did) did.textContent = r.wingoPredDeviceId || '(generated on first API call)';
     });
     var btn = document.getElementById('btnSaveApiKey');
     if (btn) btn.addEventListener('click', function() {

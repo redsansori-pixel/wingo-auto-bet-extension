@@ -49,11 +49,11 @@
                     <div class="setting-row">
                         <div class="setting-info">
                             <label for="optApiKey">VIP Access Key</label>
-                            <p>Your key from <strong>server.wingoaibot.com</strong>. Leave blank to use local AI only. The key is stored only on this device.</p>
+                            <p>Auto-generated on first use and stored on this device. You can paste a real VIP key here to upgrade your server quota.</p>
                         </div>
                         <div class="setting-control" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                            <input type="password" id="optApiKey" class="form-input"
-                                   placeholder="Paste your VIP key here…"
+                            <input type="text" id="optApiKey" class="form-input"
+                                   placeholder="Auto-generated on first API call…"
                                    style="font-family:monospace;letter-spacing:1px;width:220px;" autocomplete="off">
                             <button id="btnSaveApiKey" class="btn-primary" style="padding:7px 14px;font-size:12px;">Save Key</button>
                             <span id="apiKeySaved" style="color:#10B981;font-size:12px;display:none;">✓ Saved</span>

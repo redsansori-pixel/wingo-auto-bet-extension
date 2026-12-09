@@ -717,8 +717,7 @@
           }
 
           var srcLabel2 = usingServer2 ? '\uD83C\uDF10 SERVER AI'
-                        : _popApiStatus === 'loading' ? '\uD83D\uDCE1 Fetching...'
-                        : _popApiStatus === 'no_key'  ? '\uD83D\uDD11 Set API Key in Options'
+                        : _popApiStatus === 'loading' ? '\uD83D\uDCE1 Connecting...'
                         : '\uD83E\uDDE0 LOCAL AI';
 
           var badge = locked.status === 'LOCKED'  ? '\uD83D\uDD12 LOCKED'  :

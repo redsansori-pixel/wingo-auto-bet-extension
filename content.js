@@ -2199,7 +2199,7 @@
         if (elConf) elConf.textContent = combinedConf + '%';
 
         // Override strategy footnote with source + convergence state
-        var srcLabel = usingServer ? '🌐 SERVER AI' : (_apiStatus === 'loading' ? '📡 Fetching...' : _apiStatus === 'no_key' ? '🔑 Add API Key in Options' : '🧠 LOCAL AI');
+        var srcLabel = usingServer ? '🌐 SERVER AI' : (_apiStatus === 'loading' ? '📡 Connecting...' : _apiStatus === 'error' ? '🧠 LOCAL AI' : '🧠 LOCAL AI');
         var convMode = cands[0] && cands[0].converging ? '🎯 CONVERGE' : '⚡ PRECISION';
         var elFoot = document.getElementById('hudStrategyFootnote');
         if (elFoot) elFoot.textContent = srcLabel + '  ·  ' + convMode + '  ·  ' + badge + '  ·  ' + det.name + '  ·  ' + combinedConf + '%';

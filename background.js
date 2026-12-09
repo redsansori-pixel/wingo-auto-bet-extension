@@ -501,15 +501,14 @@ chrome.runtime.onConnect.addListener(port =>
     (async () => {
       try {
         const cfg = await chrome.storage.local.get(['wingoPredApiKey', 'wingoPredDeviceId']);
-        const apiKey  = cfg.wingoPredApiKey  || '';
+        // Auto-generate both apiKey and deviceId on first use — no manual setup needed.
+        // User can override apiKey in Options with a real VIP key anytime.
         const deviceId = cfg.wingoPredDeviceId || generateDeviceId();
-        if (!cfg.wingoPredDeviceId) {
-          chrome.storage.local.set({ wingoPredDeviceId: deviceId });
-        }
-        if (!apiKey) {
-          return sendFn({ success: false, reason: 'NO_API_KEY',
-            message: 'Enter your VIP Access Key in extension options.' });
-        }
+        const apiKey   = cfg.wingoPredApiKey   || generateDeviceId(); // random key for auto-connect
+        const toStore  = {};
+        if (!cfg.wingoPredDeviceId) toStore.wingoPredDeviceId = deviceId;
+        if (!cfg.wingoPredApiKey)   toStore.wingoPredApiKey   = apiKey;
+        if (Object.keys(toStore).length) chrome.storage.local.set(toStore);
         const history   = (payload && payload.history)   || [];
         const gameType  = (payload && payload.gameType)  || 'wingo';
         const period    = (payload && payload.period)    || '30s';
