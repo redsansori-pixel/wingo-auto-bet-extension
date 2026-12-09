@@ -1968,129 +1968,138 @@
         return (wins/_hudAccWins.length)<0.35;
     }
 
-    // ── NUMBER PRECISION ENGINE ──────────────────────────────────────────────
-    // Builds a full Markov transition matrix + cold/recency/anti-bet scoring.
-    // Returns top-3 candidates AND a numberCertainty (0–1) that reflects how
-    // strongly the model agrees on the top-1 digit vs the rest.
-    // When top-1 dominates (certainty ≥ 0.70) → convergence mode: all 3 slots
-    // show the same or adjacent digit so every trail still targets the hit.
-    var HUD_DIGIT_BASE = [52, 58, 82, 65, 78, 55, 88, 52, 80, 48]; // platform anti-bet weights
+    // ── NUMBER PRECISION ENGINE v2 ───────────────────────────────────────────
+    // 2nd-order Markov + gap/periodicity analysis + multi-window frequency.
+    // Layers: A=2nd-order Markov  B=1st-order Markov  C=overdue gap analysis
+    //         D=multi-window freq  E=last-appeared penalty
     function hudBrainCandidates(predictedSize, history, accurate) {
-        // Build digit history (up to 50 rounds for Markov depth)
         var nums = [];
-        for (var i = 0; i < Math.min(50, (history||[]).length); i++) {
+        for (var i = 0; i < Math.min(100, (history||[]).length); i++) {
             var n = Number(history[i].number);
             if (!isNaN(n) && n >= 0 && n <= 9) nums.push(n);
         }
-        var lastNum  = nums.length > 0 ? nums[0] : -1;
-        var sizeMin  = predictedSize === 'BIG' ? 5 : 0;
-        var sizeMax  = predictedSize === 'BIG' ? 9 : 4;
+        var last1   = nums.length > 0 ? nums[0] : -1; // most recent
+        var last2   = nums.length > 1 ? nums[1] : -1; // second most recent
+        var sizeMin = predictedSize === 'BIG' ? 5 : 0;
+        var sizeMax = predictedSize === 'BIG' ? 9 : 4;
 
-        // ── Layer A: Full Markov transition matrix (depth = nums.length) ──
-        // mat[from][to] = count of times 'to' followed 'from'
-        var mat = {};
-        for (var d = 0; d < 10; d++) mat[d] = {};
-        for (var mi = 0; mi < nums.length - 1; mi++) {
-            var from = nums[mi + 1], to = nums[mi]; // history[0]=most recent
-            if (!mat[from]) mat[from] = {};
-            mat[from][to] = (mat[from][to] || 0) + 1;
+        // ── Layer A: 2nd-order Markov (bigram context → next) ──
+        // key = last2+'_'+last1, value = {digit: count}
+        var mat2 = {};
+        for (var mi = 0; mi < nums.length - 2; mi++) {
+            var key2 = nums[mi+2] + '_' + nums[mi+1];
+            var to2  = nums[mi];
+            if (!mat2[key2]) mat2[key2] = {};
+            mat2[key2][to2] = (mat2[key2][to2] || 0) + 1;
         }
-        // Top Markov successor for lastNum
-        var markovRow = lastNum >= 0 ? (mat[lastNum] || {}) : {};
-        var markovTotal = Object.keys(markovRow).reduce(function(s,k){return s+(markovRow[k]||0);}, 0);
+        var bigramKey  = (last2 >= 0 && last1 >= 0) ? (last2 + '_' + last1) : '';
+        var bigramRow  = bigramKey ? (mat2[bigramKey] || {}) : {};
+        var bigramTot  = Object.keys(bigramRow).reduce(function(s,k){return s+(bigramRow[k]||0);},0);
 
-        // ── Layer B: Recency — rounds since each digit last appeared ──
-        var lastSeen = {}; // digit → index in nums (0=just appeared)
-        for (var ri = 0; ri < nums.length; ri++) {
-            if (!(nums[ri] in lastSeen)) lastSeen[nums[ri]] = ri;
+        // ── Layer B: 1st-order Markov (single context → next) ──
+        var mat1 = {};
+        for (var mi2 = 0; mi2 < nums.length - 1; mi2++) {
+            var from1 = nums[mi2+1], to1 = nums[mi2];
+            if (!mat1[from1]) mat1[from1] = {};
+            mat1[from1][to1] = (mat1[from1][to1] || 0) + 1;
         }
+        var uniRow  = last1 >= 0 ? (mat1[last1] || {}) : {};
+        var uniTot  = Object.keys(uniRow).reduce(function(s,k){return s+(uniRow[k]||0);},0);
 
-        // ── Layer C: Frequency in last 30 rounds ──
-        var freq30 = {};
-        for (var d2 = 0; d2 < 10; d2++) freq30[d2] = 0;
-        for (var fi = 0; fi < Math.min(30, nums.length); fi++) freq30[nums[fi]]++;
+        // ── Layer C: Gap / periodicity — is this digit overdue? ──
+        // Find every past position for each digit; compute avg gap; score = currentGap/avgGap
+        var positions = {};
+        for (var d = 0; d < 10; d++) positions[d] = [];
+        for (var ri = 0; ri < nums.length; ri++) positions[nums[ri]].push(ri);
 
-        // ── Score every digit ──
+        // ── Layer D: Multi-window frequency ──
+        var freq10 = {}, freq20 = {}, freq50 = {};
+        for (var d4 = 0; d4 < 10; d4++) { freq10[d4]=0; freq20[d4]=0; freq50[d4]=0; }
+        for (var fi = 0; fi < Math.min(10,  nums.length); fi++) freq10[nums[fi]]++;
+        for (var fi2= 0; fi2< Math.min(20,  nums.length); fi2++) freq20[nums[fi2]]++;
+        for (var fi3= 0; fi3< Math.min(50,  nums.length); fi3++) freq50[nums[fi3]]++;
+
+        // Expected appearances per window (5 digits in size range)
+        var rangeSize = sizeMax - sizeMin + 1; // always 5
+
+        // ── Score every digit in the predicted size range ──
         var allScores = [];
         for (var d3 = 0; d3 < 10; d3++) {
-            if (d3 < sizeMin || d3 > sizeMax) {
-                allScores.push({n: d3, sc: 0}); continue;
+            if (d3 < sizeMin || d3 > sizeMax) { allScores.push({n:d3, sc:0}); continue; }
+
+            var sc = 50; // neutral base
+
+            // A: 2nd-order Markov (+90 max — strongest signal)
+            if (bigramTot > 0) {
+                sc += Math.round(((bigramRow[d3]||0) / bigramTot) * 90);
             }
 
-            var sc = HUD_DIGIT_BASE[d3]; // base anti-bet weight
-
-            // Layer A: Markov score — how strongly does history predict d3 after lastNum
-            var markovCount = markovRow[d3] || 0;
-            if (markovTotal > 0) {
-                var markovProb = markovCount / markovTotal; // 0–1
-                sc += Math.round(markovProb * 55); // up to +55 (dominant if ≥0.4 prob)
+            // B: 1st-order Markov (+60 max — supporting signal)
+            if (uniTot > 0) {
+                sc += Math.round(((uniRow[d3]||0) / uniTot) * 60);
             }
 
-            // Layer B: Recency bonus — longer absence = more due
-            var since = (d3 in lastSeen) ? lastSeen[d3] : 50; // 50 = never seen
-            if (since === 0)       sc = Math.max(1, sc - 40); // just appeared: heavy cut
-            else if (since === 1)  sc = Math.max(1, sc - 20);
-            else if (since === 2)  sc = Math.max(1, sc - 10);
-            else if (since >= 5 && since <= 9)  sc += 20;
-            else if (since >= 10 && since <= 19) sc += 35;
-            else if (since >= 20)  sc += 50; // very cold
+            // C: Gap overdue analysis
+            var pos = positions[d3];
+            if (pos.length === 0) {
+                sc += 40; // never appeared: very cold, strong bonus
+            } else if (pos.length >= 2) {
+                var gaps = [];
+                for (var gi = 0; gi < pos.length-1; gi++) gaps.push(pos[gi+1]-pos[gi]);
+                var avgGap = gaps.reduce(function(s,g){return s+g;},0) / gaps.length;
+                var currentGap = pos[0]; // rounds since last seen
+                var overdueRatio = avgGap > 0 ? currentGap / avgGap : 1;
+                if      (overdueRatio >= 2.0) sc += 40; // very overdue
+                else if (overdueRatio >= 1.5) sc += 25;
+                else if (overdueRatio >= 1.1) sc += 10;
+                else if (overdueRatio < 0.5)  sc -= 20; // appeared very recently
+            } else {
+                // only one appearance in history
+                var since = pos[0];
+                if      (since === 0) sc -= 50; // just appeared
+                else if (since === 1) sc -= 25;
+                else if (since >= 10) sc += 25;
+                else if (since >= 5)  sc += 12;
+            }
 
-            // Layer C: Frequency bonus — appeared rarely = platform due
-            var fr = freq30[d3];
-            if (fr === 0)      sc += 30;
-            else if (fr === 1) sc += 15;
-            else if (fr === 2) sc += 5;
-            else if (fr >= 5)  sc = Math.max(1, sc - 20);
+            // D: Multi-window frequency
+            var exp10 = Math.round(10 / rangeSize); // ~2 per 10 rounds
+            var exp20 = Math.round(20 / rangeSize); // ~4 per 20 rounds
+            if (freq10[d3] === 0)              sc += 18; // missed window
+            else if (freq10[d3] > exp10+1)     sc -= 12 * (freq10[d3] - exp10 - 1);
+            if (freq20[d3] === 0)              sc += 15;
+            else if (freq20[d3] > exp20+2)     sc -= 8  * (freq20[d3] - exp20 - 2);
 
-            // Never repeat exact last number
-            if (d3 === lastNum) sc = Math.max(1, sc - 50);
+            // E: Never repeat the exact last number
+            if (d3 === last1) sc = Math.max(1, sc - 70);
 
             allScores.push({n: d3, sc: Math.max(1, sc)});
         }
 
-        // Sort by score (highest first within predicted size range)
-        allScores.sort(function(a, b){ return b.sc - a.sc; });
-        var ranked = allScores.filter(function(s){ return s.sc > 0; });
-        while (ranked.length < 3) ranked.push({n: sizeMin + 1, sc: 1});
+        allScores.sort(function(a,b){return b.sc - a.sc;});
+        var ranked = allScores.filter(function(s){return s.sc > 0;});
+        while (ranked.length < 3) ranked.push({n: sizeMin+1, sc:1});
 
-        // ── Number certainty: how dominant is top-1 vs field ──
-        var sc1 = ranked[0].sc, sc2 = ranked[1] ? ranked[1].sc : 1, sc3 = ranked[2] ? ranked[2].sc : 1;
+        // ── Certainty: top-1 share of top-3 total ──
+        var sc1 = ranked[0].sc, sc2 = ranked[1].sc, sc3 = ranked[2].sc;
         var totalSc = sc1 + sc2 + sc3;
-        var certainty = sc1 / totalSc; // 0.33 = even, 1.0 = absolute
+        var certainty = sc1 / totalSc;
 
-        // ── Convergence mode: top-1 overwhelmingly dominates (≥ 70% share) ──
-        // All 3 trail slots target the same or immediately adjacent digits.
-        var cands;
-        if (certainty >= 0.68) {
-            // Find adjacent digits in same size range for trails
-            var n1 = ranked[0].n;
-            var adj = [];
-            for (var ak = sizeMin; ak <= sizeMax; ak++) {
-                if (ak !== n1) adj.push({n: ak, dist: Math.abs(ak - n1)});
-            }
-            adj.sort(function(a, b){ return a.dist - b.dist; });
-            var n2 = adj.length > 0 ? adj[0].n : n1;
-            var n3 = adj.length > 1 ? adj[1].n : n1;
-            cands = [
-                {num: n1, prob: Math.round(certainty * 100), color: HUD_DIGIT_COLOR[n1], rank: 'SURE SHOT', converging: true},
-                {num: n2, prob: Math.round((1-certainty)*0.6*100), color: HUD_DIGIT_COLOR[n2], rank: 'CONVERGE 2', converging: true},
-                {num: n3, prob: Math.round((1-certainty)*0.4*100), color: HUD_DIGIT_COLOR[n3], rank: 'CONVERGE 3', converging: true}
-            ];
-        } else {
-            // Normal mode: distinct ranked digits
-            var p1 = Math.round(sc1 / totalSc * 100);
-            var p2 = Math.round(sc2 / totalSc * 100);
-            var p3 = Math.max(5, 100 - p1 - p2);
-            if (p1 < p2 + 8) p1 = p2 + 8;
-            if (p2 < 10) p2 = 10;
-            cands = [
-                {num: ranked[0].n, prob: p1, color: HUD_DIGIT_COLOR[ranked[0].n], rank: 'SURE SHOT'},
-                {num: ranked[1].n, prob: p2, color: HUD_DIGIT_COLOR[ranked[1].n], rank: 'TRAIL 2'},
-                {num: ranked[2].n, prob: p3, color: HUD_DIGIT_COLOR[ranked[2].n], rank: 'TRAIL 3'}
-            ];
-        }
-
-        cands.numberCertainty = certainty; // consumed by updateHudBrain
+        // ── Build candidates: always use true top-3 by score ──
+        var p1 = Math.round(sc1/totalSc*100);
+        var p2 = Math.round(sc2/totalSc*100);
+        var p3 = Math.max(5, 100-p1-p2);
+        if (p1 < p2+8) p1 = p2+8;
+        if (p2 < 10) p2 = 10;
+        var rankLabels = certainty >= 0.65
+            ? ['SURE SHOT', 'BACKUP 2', 'BACKUP 3']
+            : ['SURE SHOT', 'TRAIL 2',  'TRAIL 3'];
+        var cands = [
+            {num: ranked[0].n, prob: p1, color: HUD_DIGIT_COLOR[ranked[0].n], rank: rankLabels[0], converging: certainty>=0.65},
+            {num: ranked[1].n, prob: p2, color: HUD_DIGIT_COLOR[ranked[1].n], rank: rankLabels[1], converging: certainty>=0.65},
+            {num: ranked[2].n, prob: p3, color: HUD_DIGIT_COLOR[ranked[2].n], rank: rankLabels[2], converging: certainty>=0.65}
+        ];
+        cands.numberCertainty = certainty;
         return cands;
     }
 

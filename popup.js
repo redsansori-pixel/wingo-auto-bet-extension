@@ -571,101 +571,101 @@
       // 7,9,1 (Green) \u2192 popular \u2192 platform avoids.
       var DIGIT_BASE = [52, 58, 82, 65, 78, 55, 88, 52, 80, 48];
 
-      // ── NUMBER PRECISION ENGINE (popup) ──────────────────────────────────
-      // Deep Markov + cold/recency scoring. Returns top-3 with numberCertainty.
+      // ── NUMBER PRECISION ENGINE v2 (popup) ───────────────────────────────
+      // 2nd-order Markov + gap/periodicity + multi-window frequency.
       function brainGetCandidates(predictedSize, history, accurate, markovMat) {
           var nums = [];
-          for (var i = 0; i < Math.min(50, history.length); i++) {
+          for (var i = 0; i < Math.min(100, history.length); i++) {
               var n = Number(history[i].number);
               if (!isNaN(n) && n >= 0 && n <= 9) nums.push(n);
           }
-          var lastNum  = nums.length > 0 ? nums[0] : -1;
-          var sizeMin  = predictedSize === 'BIG' ? 5 : 0;
-          var sizeMax  = predictedSize === 'BIG' ? 9 : 4;
+          var last1   = nums.length > 0 ? nums[0] : -1;
+          var last2   = nums.length > 1 ? nums[1] : -1;
+          var sizeMin = predictedSize === 'BIG' ? 5 : 0;
+          var sizeMax = predictedSize === 'BIG' ? 9 : 4;
+          var rangeSize = sizeMax - sizeMin + 1;
 
-          // Full Markov transition matrix
-          var mat2 = {};
-          for (var d = 0; d < 10; d++) mat2[d] = {};
-          for (var mi = 0; mi < nums.length - 1; mi++) {
-              var from2 = nums[mi + 1], to2 = nums[mi];
-              if (!mat2[from2]) mat2[from2] = {};
-              mat2[from2][to2] = (mat2[from2][to2] || 0) + 1;
+          // Layer A: 2nd-order Markov
+          var bmat = {};
+          for (var mi = 0; mi < nums.length - 2; mi++) {
+              var bk = nums[mi+2]+'_'+nums[mi+1], bt = nums[mi];
+              if (!bmat[bk]) bmat[bk] = {};
+              bmat[bk][bt] = (bmat[bk][bt]||0) + 1;
           }
-          var markovRow2   = lastNum >= 0 ? (mat2[lastNum] || {}) : {};
-          var markovTotal2 = Object.keys(markovRow2).reduce(function(s,k){ return s + (markovRow2[k]||0); }, 0);
+          var bKey = (last2>=0&&last1>=0) ? (last2+'_'+last1) : '';
+          var bRow = bKey ? (bmat[bKey]||{}) : {};
+          var bTot = Object.keys(bRow).reduce(function(s,k){return s+(bRow[k]||0);},0);
 
-          // Recency: rounds since each digit last appeared
-          var lastSeen2 = {};
-          for (var ri2 = 0; ri2 < nums.length; ri2++) {
-              if (!(nums[ri2] in lastSeen2)) lastSeen2[nums[ri2]] = ri2;
+          // Layer B: 1st-order Markov
+          var umat = {};
+          for (var mi2 = 0; mi2 < nums.length-1; mi2++) {
+              var uf=nums[mi2+1], ut=nums[mi2];
+              if (!umat[uf]) umat[uf]={};
+              umat[uf][ut]=(umat[uf][ut]||0)+1;
           }
+          var uRow = last1>=0 ? (umat[last1]||{}) : {};
+          var uTot = Object.keys(uRow).reduce(function(s,k){return s+(uRow[k]||0);},0);
 
-          // Frequency in last 30
-          var freq30b = {};
-          for (var d2 = 0; d2 < 10; d2++) freq30b[d2] = 0;
-          for (var fi2 = 0; fi2 < Math.min(30, nums.length); fi2++) freq30b[nums[fi2]]++;
+          // Layer C: position history for gap analysis
+          var pos2 = {};
+          for (var d=0;d<10;d++) pos2[d]=[];
+          for (var ri=0;ri<nums.length;ri++) pos2[nums[ri]].push(ri);
 
-          var allScores2 = [];
-          for (var d3 = 0; d3 < 10; d3++) {
-              if (d3 < sizeMin || d3 > sizeMax) { allScores2.push({d:d3,sc:0}); continue; }
-              var sc2 = DIGIT_BASE[d3];
-              var mCount = markovRow2[d3] || 0;
-              if (markovTotal2 > 0) sc2 += Math.round((mCount / markovTotal2) * 55);
-              var since2 = (d3 in lastSeen2) ? lastSeen2[d3] : 50;
-              if (since2 === 0)             sc2 = Math.max(1, sc2 - 40);
-              else if (since2 === 1)        sc2 = Math.max(1, sc2 - 20);
-              else if (since2 === 2)        sc2 = Math.max(1, sc2 - 10);
-              else if (since2 >= 5 && since2 <= 9)   sc2 += 20;
-              else if (since2 >= 10 && since2 <= 19) sc2 += 35;
-              else if (since2 >= 20)        sc2 += 50;
-              var fr2 = freq30b[d3];
-              if (fr2 === 0)      sc2 += 30;
-              else if (fr2 === 1) sc2 += 15;
-              else if (fr2 === 2) sc2 += 5;
-              else if (fr2 >= 5)  sc2 = Math.max(1, sc2 - 20);
-              if (d3 === lastNum) sc2 = Math.max(1, sc2 - 50);
-              allScores2.push({d: d3, sc: Math.max(1, sc2)});
-          }
+          // Layer D: multi-window freq
+          var f10={},f20={};
+          for (var d4=0;d4<10;d4++){f10[d4]=0;f20[d4]=0;}
+          for (var fi=0;fi<Math.min(10,nums.length);fi++) f10[nums[fi]]++;
+          for (var fi2=0;fi2<Math.min(20,nums.length);fi2++) f20[nums[fi2]]++;
 
-          allScores2.sort(function(a,b){ return b.sc - a.sc; });
-          var ranked2 = allScores2.filter(function(s){ return s.sc > 0; });
-          while (ranked2.length < 3) ranked2.push({d: sizeMin+1, sc:1});
-
-          var sc1b = ranked2[0].sc, sc2b = ranked2[1] ? ranked2[1].sc : 1, sc3b = ranked2[2] ? ranked2[2].sc : 1;
-          var totalSc2 = sc1b + sc2b + sc3b;
-          var certainty2 = sc1b / totalSc2;
-
-          // Convergence mode: top-1 overwhelmingly dominates
-          if (certainty2 >= 0.68) {
-              var n1b = ranked2[0].d;
-              var adj2 = [];
-              for (var ak2 = sizeMin; ak2 <= sizeMax; ak2++) {
-                  if (ak2 !== n1b) adj2.push({d: ak2, dist: Math.abs(ak2 - n1b)});
+          var scores = [];
+          for (var d3=0;d3<10;d3++) {
+              if (d3<sizeMin||d3>sizeMax){scores.push({d:d3,sc:0});continue;}
+              var sc = 50;
+              if (bTot>0) sc += Math.round(((bRow[d3]||0)/bTot)*90);
+              if (uTot>0) sc += Math.round(((uRow[d3]||0)/uTot)*60);
+              var p = pos2[d3];
+              if (p.length===0) { sc+=40; }
+              else if (p.length>=2) {
+                  var gs=[];
+                  for (var gi=0;gi<p.length-1;gi++) gs.push(p[gi+1]-p[gi]);
+                  var ag=gs.reduce(function(s,g){return s+g;},0)/gs.length;
+                  var or2=ag>0?p[0]/ag:1;
+                  if      (or2>=2.0) sc+=40;
+                  else if (or2>=1.5) sc+=25;
+                  else if (or2>=1.1) sc+=10;
+                  else if (or2<0.5)  sc-=20;
+              } else {
+                  var since=p[0];
+                  if      (since===0) sc-=50;
+                  else if (since===1) sc-=25;
+                  else if (since>=10) sc+=25;
+                  else if (since>=5)  sc+=12;
               }
-              adj2.sort(function(a,b){ return a.dist - b.dist; });
-              var n2b = adj2.length > 0 ? adj2[0].d : n1b;
-              var n3b = adj2.length > 1 ? adj2[1].d : n1b;
-              var res2 = [
-                  {number:n1b, prob:Math.round(certainty2*100), color:DIGIT_COLOR_MAP[n1b], ballClass:DIGIT_CLASS_MAP[n1b], rank:'SURE SHOT', converging:true},
-                  {number:n2b, prob:Math.round((1-certainty2)*0.6*100), color:DIGIT_COLOR_MAP[n2b], ballClass:DIGIT_CLASS_MAP[n2b], rank:'CONVERGE 2', converging:true},
-                  {number:n3b, prob:Math.round((1-certainty2)*0.4*100), color:DIGIT_COLOR_MAP[n3b], ballClass:DIGIT_CLASS_MAP[n3b], rank:'CONVERGE 3', converging:true}
-              ];
-              res2.numberCertainty = certainty2;
-              return res2;
+              var e10=Math.round(10/rangeSize);
+              var e20=Math.round(20/rangeSize);
+              if (f10[d3]===0)          sc+=18;
+              else if (f10[d3]>e10+1)   sc-=12*(f10[d3]-e10-1);
+              if (f20[d3]===0)          sc+=15;
+              else if (f20[d3]>e20+2)   sc-=8*(f20[d3]-e20-2);
+              if (d3===last1) sc=Math.max(1,sc-70);
+              scores.push({d:d3, sc:Math.max(1,sc)});
           }
+          scores.sort(function(a,b){return b.sc-a.sc;});
+          var ranked=scores.filter(function(s){return s.sc>0;});
+          while (ranked.length<3) ranked.push({d:sizeMin+1,sc:1});
 
-          var p1b = Math.round(sc1b/totalSc2*100);
-          var p2b = Math.round(sc2b/totalSc2*100);
-          var p3b = Math.max(5, 100-p1b-p2b);
-          if (p1b < p2b+8) p1b = p2b+8;
-          if (p2b < 10) p2b = 10;
-          var res3 = [
-              {number:ranked2[0].d, prob:p1b, color:DIGIT_COLOR_MAP[ranked2[0].d], ballClass:DIGIT_CLASS_MAP[ranked2[0].d], rank:'SURE SHOT'},
-              {number:ranked2[1].d, prob:p2b, color:DIGIT_COLOR_MAP[ranked2[1].d], ballClass:DIGIT_CLASS_MAP[ranked2[1].d], rank:'TRAIL 2'},
-              {number:ranked2[2].d, prob:p3b, color:DIGIT_COLOR_MAP[ranked2[2].d], ballClass:DIGIT_CLASS_MAP[ranked2[2].d], rank:'TRAIL 3'}
+          var s1=ranked[0].sc, s2=ranked[1].sc, s3=ranked[2].sc, stot=s1+s2+s3;
+          var cert=s1/stot;
+          var p1=Math.round(s1/stot*100), p2=Math.round(s2/stot*100), p3=Math.max(5,100-p1-p2);
+          if (p1<p2+8) p1=p2+8; if (p2<10) p2=10;
+          var rl = cert>=0.65 ? ['SURE SHOT','BACKUP 2','BACKUP 3'] : ['SURE SHOT','TRAIL 2','TRAIL 3'];
+          var res=[
+              {number:ranked[0].d,prob:p1,color:DIGIT_COLOR_MAP[ranked[0].d],ballClass:DIGIT_CLASS_MAP[ranked[0].d],rank:rl[0],converging:cert>=0.65},
+              {number:ranked[1].d,prob:p2,color:DIGIT_COLOR_MAP[ranked[1].d],ballClass:DIGIT_CLASS_MAP[ranked[1].d],rank:rl[1],converging:cert>=0.65},
+              {number:ranked[2].d,prob:p3,color:DIGIT_COLOR_MAP[ranked[2].d],ballClass:DIGIT_CLASS_MAP[ranked[2].d],rank:rl[2],converging:cert>=0.65}
           ];
-          res3.numberCertainty = certainty2;
-          return res3;
+          res.numberCertainty=cert;
+          return res;
       }
 
       // \u2500\u2500 Main compute \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
