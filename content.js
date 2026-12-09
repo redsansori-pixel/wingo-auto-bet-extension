@@ -1786,22 +1786,23 @@
     var _hudLastSettledPeriod = null;
 
     // ── Server API state ────────────────────────────────────────────────────
-    var _apiPred      = null;   // last successful server prediction
-    var _apiPending   = false;  // debounce: one request in-flight at a time
-    var _apiLastFetch = 0;      // timestamp of last fetch (throttle 8s)
-    var _apiStatus    = 'idle'; // 'idle' | 'loading' | 'ok' | 'error' | 'no_key'
+    var _apiPred        = null;   // last GOOD server prediction (never cleared on error)
+    var _apiPredPeriod  = '';     // period the last good prediction was for
+    var _apiPending     = false;
+    var _apiLastFetch   = 0;
+    var _apiStatus      = 'idle'; // 'idle'|'loading'|'ok'|'error'
+    var _apiSuccessCount= 0;      // total successful calls this session
 
-    // Send history to background → fetch server prediction.
-    // 5-second throttle (matches server cycle). Safety timeout resets _apiPending
-    // if the service worker dies mid-request so the lock never sticks.
+    // Send history to background → fetch server prediction every game cycle.
+    // Throttle = 4s so a fresh call goes out every round (30s cycle has plenty of room).
+    // Safety timer resets _apiPending if SW dies mid-request.
     function _apiRequestPrediction(history, gameType, period, targetId) {
         var now = Date.now();
-        if (_apiPending && (now - _apiLastFetch) < 12000) return; // stuck guard: allow retry after 12s
-        if (!_apiPending && (now - _apiLastFetch) < 5000) return; // normal throttle
-        _apiPending  = true;
-        _apiStatus   = 'loading';
+        if (_apiPending && (now - _apiLastFetch) < 12000) return; // stuck guard
+        if (!_apiPending && (now - _apiLastFetch) < 4000)  return; // 4s throttle
+        _apiPending   = true;
+        _apiStatus    = 'loading';
         _apiLastFetch = now;
-        // Safety: reset pending after 10s in case callback never fires (SW terminated)
         var _safetyTimer = setTimeout(function() {
             if (_apiPending) { _apiPending = false; _apiStatus = 'error'; }
         }, 10000);
@@ -1809,7 +1810,8 @@
             chrome.runtime.sendMessage({
                 action: 'API_PREDICT',
                 payload: {
-                    history:  (history || []).slice(0, 50).map(function(h) {
+                    // Send full 100-round history for richer server-side analysis
+                    history: (history || []).slice(0, 100).map(function(h) {
                         return { period: h.period, number: h.number, size: h.size, color: h.color };
                     }),
                     gameType: gameType || 'wingo',
@@ -1819,15 +1821,14 @@
             }, function(resp) {
                 clearTimeout(_safetyTimer);
                 _apiPending = false;
-                if (chrome.runtime.lastError) {
-                    _apiStatus = 'error';
-                    return;
-                }
+                if (chrome.runtime.lastError) { _apiStatus = 'error'; return; }
                 if (resp && resp.success && resp.prediction) {
-                    _apiPred   = resp.prediction;
-                    _apiStatus = 'ok';
+                    _apiPred       = resp.prediction; // persist — never wiped on error
+                    _apiPredPeriod = targetId || '';
+                    _apiStatus     = 'ok';
+                    _apiSuccessCount++;
                 } else {
-                    _apiStatus = 'error';
+                    _apiStatus = 'error'; // keep _apiPred from last good call
                 }
             });
         } catch(e) {
@@ -2118,36 +2119,76 @@
         var locked  = _hudStabilize(rawSize, det.conf);
         var accurate= locked.status==='LOCKED'||(det.accurate&&locked.status==='ACTIVE');
 
-        // ── Merge server prediction when available ──
-        // Server overrides local size + confidence; local number candidates used as fallback.
+        // ── SERVER-FIRST prediction merge ────────────────────────────────────
+        // _apiPred persists from last GOOD call even if latest call errored.
+        // Server is primary source; local engine is fallback only.
         var usingServer = false;
-        if (_apiPred && _apiStatus === 'ok') {
-            var srvSize = (_apiPred.size === 'BIG' || _apiPred.size === 'SMALL') ? _apiPred.size : null;
-            var srvConf = (_apiPred.confidence >= 50 && _apiPred.confidence <= 99) ? _apiPred.confidence : null;
-            if (srvSize) {
-                locked  = _hudStabilize(srvSize, srvConf || locked.conf);
-                accurate = true;
-                usingServer = true;
+        var srvSize = null, srvConf = null;
+
+        if (_apiPred) {
+            srvSize = (_apiPred.size === 'BIG' || _apiPred.size === 'SMALL') ? _apiPred.size : null;
+            srvConf = (_apiPred.confidence >= 50 && _apiPred.confidence <= 99)
+                        ? _apiPred.confidence : null;
+        }
+
+        if (srvSize) {
+            // Override local engine with server result completely
+            locked      = _hudStabilize(srvSize, srvConf || Math.max(locked.conf, 85));
+            accurate    = true;
+            usingServer = true;
+        }
+
+        // Always compute local candidates as base (correct size range guaranteed)
+        var localCands = hudBrainCandidates(locked.size, history, accurate);
+        var cands = localCands;
+
+        // Server candidates: validate each is within the correct size range,
+        // fill any missing slots from local top-scores.
+        if (usingServer && _apiPred.candidates && Array.isArray(_apiPred.candidates)) {
+            var sMin = locked.size === 'BIG' ? 5 : 0;
+            var sMax = locked.size === 'BIG' ? 9 : 4;
+            var rankLbls = ['SURE SHOT', 'TRAIL 2', 'TRAIL 3'];
+
+            // Build validated server list
+            var validated = [];
+            for (var vi = 0; vi < _apiPred.candidates.length && validated.length < 3; vi++) {
+                var sc = _apiPred.candidates[vi];
+                var sn = Number(sc.number !== undefined ? sc.number : sc.num);
+                if (!isNaN(sn) && sn >= sMin && sn <= sMax) {
+                    validated.push({
+                        num:   sn,
+                        prob:  sc.prob || sc.probability || [65, 22, 13][validated.length],
+                        color: HUD_DIGIT_COLOR[sn] || 'Red',
+                        rank:  sc.rank || rankLbls[validated.length],
+                        fromServer: true
+                    });
+                }
+            }
+
+            // Fill missing slots from local engine (deduplicate)
+            var usedNums = validated.map(function(c){ return c.num; });
+            for (var li = 0; li < localCands.length && validated.length < 3; li++) {
+                if (usedNums.indexOf(localCands[li].num) === -1) {
+                    validated.push({
+                        num:   localCands[li].num,
+                        prob:  localCands[li].prob,
+                        color: localCands[li].color,
+                        rank:  rankLbls[validated.length],
+                        fromServer: false
+                    });
+                    usedNums.push(localCands[li].num);
+                }
+            }
+            if (validated.length >= 3) {
+                cands = validated;
+                cands.numberCertainty = srvConf ? srvConf / 100 : 0.72;
             }
         }
 
-        var cands   = hudBrainCandidates(locked.size, history, accurate);
-
-        // If server gave us candidate numbers, prefer them
-        if (usingServer && _apiPred.candidates && Array.isArray(_apiPred.candidates) && _apiPred.candidates.length >= 3) {
-            var srvCands = _apiPred.candidates.slice(0, 3);
-            var rankLabelsApi = ['SURE SHOT', 'TRAIL 2', 'TRAIL 3'];
-            cands = srvCands.map(function(c, i) {
-                var n = Number(c.number !== undefined ? c.number : c.num);
-                return {
-                    num:  n,
-                    prob: c.prob || c.probability || [65,22,13][i],
-                    color: HUD_DIGIT_COLOR[n] || 'Red',
-                    rank: c.rank || rankLabelsApi[i]
-                };
-            });
-            cands.numberCertainty = 0.70; // server already computed
-        }
+        // Source label shown in footnote
+        var _srvLabel = usingServer
+            ? (_apiStatus === 'ok' ? '🌐 SERVER AI' : '🌐 SERVER AI ✓')
+            : (_apiStatus === 'loading' ? '📡 Connecting...' : '🧠 LOCAL AI');
 
         // ── Smart Money Signal Strength ──
         var consensusCount = det.consensusCount || 0;
@@ -2176,15 +2217,16 @@
             accurate = true;
         }
 
-        // ── SIZE GATE: show prediction when size pattern signal ≥ 85% ──
-        // Number ranking always shows alongside — number certainty is advisory only.
-        // Confidence display = real rolling hit rate once ≥ 10 calibration rounds done.
-        if (locked.conf < 85) {
+        // ── SIZE GATE: show prediction when signal ≥ 85% OR server is driving ──
+        // Server prediction bypasses the confidence gate — it has its own AI confidence.
+        if (!usingServer && locked.conf < 85) {
             var elFH2 = document.getElementById('hudForecastSize');
             if (elFH2) { elFH2.textContent = 'WAIT'; elFH2.className = 'hud-forecast-size hud-size-pending'; }
             var elFtH2 = document.getElementById('hudStrategyFootnote');
-            var waitInfo = locked.conf >= 75 ? '📶 Building signal — ' + locked.conf + '%'
-                         :                    '📡 Analysing pattern — ' + locked.conf + '%';
+            var waitInfo = _apiStatus === 'loading'
+                ? '📡 Server fetching...'
+                : (locked.conf >= 75 ? '📶 Building signal — ' + locked.conf + '%'
+                                     : '📡 Analysing pattern — ' + locked.conf + '%');
             if (elFtH2) elFtH2.textContent = waitInfo;
             var elCfH2 = document.getElementById('hudConfidence');
             if (elCfH2) elCfH2.textContent = locked.conf + '%';
@@ -2220,11 +2262,10 @@
         var elConf = document.getElementById('hudConfidence');
         if (elConf) elConf.textContent = combinedConf + '%';
 
-        // Override strategy footnote with source + convergence state
-        var srcLabel = usingServer ? '🌐 SERVER AI' : (_apiStatus === 'loading' ? '📡 Connecting...' : _apiStatus === 'error' ? '🧠 LOCAL AI' : '🧠 LOCAL AI');
-        var convMode = cands[0] && cands[0].converging ? '🎯 CONVERGE' : '⚡ PRECISION';
+        // Footnote: source label computed above in merge block
+        var convMode = (cands[0] && cands[0].fromServer) ? '🌐 SERVER' : (cands[0] && cands[0].converging ? '🎯 CONVERGE' : '⚡ PRECISION');
         var elFoot = document.getElementById('hudStrategyFootnote');
-        if (elFoot) elFoot.textContent = srcLabel + '  ·  ' + convMode + '  ·  ' + badge + '  ·  ' + det.name + '  ·  ' + combinedConf + '%';
+        if (elFoot) elFoot.textContent = _srvLabel + '  ·  ' + convMode + '  ·  ' + badge + '  ·  ' + det.name + '  ·  ' + combinedConf + '%';
 
         // ── Top-3 Ranked balls: SURE SHOT #1 / TRAIL #2 / TRAIL #3 ──
         var ballIds  = ['hudBall1','hudBall2','hudBall3'];

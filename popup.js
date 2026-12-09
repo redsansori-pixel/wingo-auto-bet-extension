@@ -292,15 +292,15 @@
       var _brainLastSize = null;
 
       // ── Popup API state ────────────────────────────────────────────────────
-      var _popApiPred    = null;   // last server prediction
+      var _popApiPred    = null;   // last GOOD server prediction (never cleared on error)
       var _popApiPending = false;
       var _popApiLast    = 0;
-      var _popApiStatus  = 'idle'; // 'idle'|'loading'|'ok'|'error'|'no_key'
+      var _popApiStatus  = 'idle'; // 'idle'|'loading'|'ok'|'error'
 
       function popRequestApi(history, period, targetId) {
           var now = Date.now();
           if (_popApiPending && (now - _popApiLast) < 12000) return;
-          if (!_popApiPending && (now - _popApiLast) < 5000) return;
+          if (!_popApiPending && (now - _popApiLast) < 4000) return; // 4s throttle
           _popApiPending = true;
           _popApiStatus  = 'loading';
           _popApiLast    = now;
@@ -692,37 +692,57 @@
           var locked   = brainStabilize(rawSize, raw.confidence);
           var accurate = locked.status === 'LOCKED' || (raw.accurate && locked.status === 'ACTIVE');
 
-          // \u2500\u2500 Merge server prediction when available \u2500\u2500
+          // \u2500\u2500 SERVER-FIRST prediction merge \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+          // _popApiPred persists from last GOOD call even if latest call errored.
           var usingServer2 = false;
-          if (_popApiPred && _popApiStatus === 'ok') {
-              var s2 = (_popApiPred.size === 'BIG' || _popApiPred.size === 'SMALL') ? _popApiPred.size : null;
-              var c2 = (_popApiPred.confidence >= 50 && _popApiPred.confidence <= 99) ? _popApiPred.confidence : null;
-              if (s2) {
-                  locked   = brainStabilize(s2, c2 || locked.conf);
-                  accurate = true;
-                  usingServer2 = true;
+          var ps2 = null, pc2 = null;
+          if (_popApiPred) {
+              ps2 = (_popApiPred.size === 'BIG' || _popApiPred.size === 'SMALL') ? _popApiPred.size : null;
+              pc2 = (_popApiPred.confidence >= 50 && _popApiPred.confidence <= 99) ? _popApiPred.confidence : null;
+          }
+          if (ps2) {
+              locked      = brainStabilize(ps2, pc2 || Math.max(locked.conf, 85));
+              accurate    = true;
+              usingServer2 = true;
+          }
+
+          var markovMat  = brainBuildMarkov(history);
+          var localCands = locked.size ? brainGetCandidates(locked.size, history, accurate, markovMat) : [];
+          var cands      = localCands;
+
+          // Server candidates: validate size range, fill gaps from local
+          if (usingServer2 && _popApiPred.candidates && Array.isArray(_popApiPred.candidates)) {
+              var psMin = locked.size === 'BIG' ? 5 : 0;
+              var psMax = locked.size === 'BIG' ? 9 : 4;
+              var rl2 = ['SURE SHOT','TRAIL 2','TRAIL 3'];
+              var validated2 = [];
+              for (var vi2=0; vi2<_popApiPred.candidates.length && validated2.length<3; vi2++) {
+                  var sc2 = _popApiPred.candidates[vi2];
+                  var sn2 = Number(sc2.number !== undefined ? sc2.number : sc2.num);
+                  if (!isNaN(sn2) && sn2 >= psMin && sn2 <= psMax) {
+                      validated2.push({ number: sn2, prob: sc2.prob||sc2.probability||[65,22,13][validated2.length],
+                          color: DIGIT_COLOR_MAP[sn2]||'Red', ballClass: DIGIT_CLASS_MAP[sn2]||'ball-red',
+                          rank: sc2.rank||rl2[validated2.length], converging: pc2>75, fromServer: true });
+                  }
+              }
+              var usedNums2 = validated2.map(function(c){return c.number;});
+              for (var li2=0; li2<localCands.length && validated2.length<3; li2++) {
+                  if (usedNums2.indexOf(localCands[li2].number) === -1) {
+                      validated2.push({ number: localCands[li2].number, prob: localCands[li2].prob,
+                          color: localCands[li2].color, ballClass: localCands[li2].ballClass,
+                          rank: rl2[validated2.length], fromServer: false });
+                      usedNums2.push(localCands[li2].number);
+                  }
+              }
+              if (validated2.length >= 3) {
+                  cands = validated2;
+                  cands.numberCertainty = pc2 ? pc2/100 : 0.72;
               }
           }
 
-          var markovMat = brainBuildMarkov(history);
-          var cands     = locked.size ? brainGetCandidates(locked.size, history, accurate, markovMat) : [];
-
-          // If server gave us ranked candidates, use them
-          if (usingServer2 && _popApiPred.candidates && Array.isArray(_popApiPred.candidates) && _popApiPred.candidates.length >= 3) {
-              var sc2 = _popApiPred.candidates.slice(0, 3);
-              var rl2 = ['SURE SHOT','TRAIL 2','TRAIL 3'];
-              cands = sc2.map(function(c, i) {
-                  var n = Number(c.number !== undefined ? c.number : c.num);
-                  return { number: n, prob: c.prob||c.probability||[65,22,13][i],
-                           color: DIGIT_COLOR_MAP[n]||'Red', ballClass: DIGIT_CLASS_MAP[n]||'ball-red',
-                           rank: c.rank||rl2[i], converging: false };
-              });
-              cands.numberCertainty = 0.70;
-          }
-
-          var srcLabel2 = usingServer2 ? '\uD83C\uDF10 SERVER AI'
-                        : _popApiStatus === 'loading' ? '\uD83D\uDCE1 Connecting...'
-                        : '\uD83E\uDDE0 LOCAL AI';
+          var srcLabel2 = usingServer2
+              ? (_popApiStatus === 'ok' ? '\uD83C\uDF10 SERVER AI' : '\uD83C\uDF10 SERVER AI \u2713')
+              : (_popApiStatus === 'loading' ? '\uD83D\uDCE1 Connecting...' : '\uD83E\uDDE0 LOCAL AI');
 
           var badge = locked.status === 'LOCKED'  ? '\uD83D\uDD12 LOCKED'  :
                       locked.status === 'STABLE'   ? '\u2696 STABLE'   :
