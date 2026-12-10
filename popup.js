@@ -573,7 +573,7 @@
 
       // ── NUMBER PRECISION ENGINE v3 (popup) ───────────────────────────────
       // Layers A-J: Markov + gap + freq + recency + cycle + color + volatility + consensus
-      function brainGetCandidates(predictedSize, history, accurate, markovMat) {
+      function brainGetCandidates(predictedSize, history, accurate, markovMat, evalLog) {
           var nums = [];
           for (var i = 0; i < Math.min(100, history.length); i++) {
               var n = Number(history[i].number);
@@ -694,6 +694,15 @@
               // H
               if(hotC>=0&&colOf[d3]===hotC)sc-=15;
               if(coldC>=0&&colOf[d3]===coldC){sc+=20;lhits[d3]++;}
+              // K: self-calibration from settled evaluation log
+              if(Array.isArray(evalLog)&&evalLog.length>=5){
+                  var kH=0,kT=0;
+                  for(var ki=0;ki<Math.min(20,evalLog.length);ki++){var ev=evalLog[ki];if(!ev||typeof ev.actualNumber==='undefined')continue;kT++;if(Number(ev.actualNumber)===d3)kH++;}
+                  if(kT>=5){var kR=kH/kT,kE=1/rangeSize;
+                      if(kR>=kE*2.5){sc+=35;lhits[d3]++;}else if(kR>=kE*1.5){sc+=20;lhits[d3]++;}else if(kR<kE*0.3)sc-=15;
+                      for(var ki2=0;ki2<Math.min(3,evalLog.length);ki2++){if(evalLog[ki2]&&Number(evalLog[ki2].actualNumber)===d3){sc-=20;break;}}
+                  }
+              }
               // J: consensus
               if(lhits[d3]>=3)sc+=30;else if(lhits[d3]>=2)sc+=12;
               scores.push({d:d3,sc:Math.max(1,sc)});
@@ -754,7 +763,8 @@
           }
 
           var markovMat  = brainBuildMarkov(history);
-          var localCands = locked.size ? brainGetCandidates(locked.size, history, accurate, markovMat) : [];
+          var _popEvalLog = (val && val.evaluationLog) ? val.evaluationLog : [];
+          var localCands = locked.size ? brainGetCandidates(locked.size, history, accurate, markovMat, _popEvalLog) : [];
           var cands      = localCands;
 
           // Server candidates: validate size range, fill gaps from local

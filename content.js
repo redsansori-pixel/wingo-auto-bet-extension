@@ -1781,6 +1781,7 @@
     var HUD_DIGIT_COLOR = ['V+Red','Grn','Red','Grn','Red','V+Grn','Red','Grn','Red','Grn'];
     var _hudLockBuf = [], _hudLastSize = null, _hudAccWins = [];
     var _hudHitLog  = []; // rolling hit/miss log for real accuracy calibration (max 30)
+    var _hudEvalLog = []; // settled WIN/LOSE records from background (predictedNumber, actualNumber, isWin)
     var _hudLastRemainingSeconds = 999;
     var _hudLastBrainPred = null;
     var _hudLastSettledPeriod = null;
@@ -1978,7 +1979,8 @@
     //         D=multi-window freq  E=last-appeared penalty
     //         F=recency-weighted Markov  G=cycle/pattern detection
     //         H=color-cluster momentum  I=volatility dampening  J=consensus boost
-    function hudBrainCandidates(predictedSize, history, accurate) {
+    //         K=self-calibration from real WIN/LOSE settled history
+    function hudBrainCandidates(predictedSize, history, accurate, evalLog) {
         var nums = [];
         for (var i = 0; i < Math.min(100, (history||[]).length); i++) {
             var n = Number(history[i].number);
@@ -2172,6 +2174,30 @@
 
             // I: Already applied via markovTrust/freqTrust multipliers above
 
+            // K: Self-calibration from real settled WIN/LOSE history
+            if (Array.isArray(evalLog) && evalLog.length >= 5) {
+                var kHits = 0, kTotal = 0;
+                for (var ki = 0; ki < Math.min(20, evalLog.length); ki++) {
+                    var ev = evalLog[ki];
+                    if (!ev || typeof ev.actualNumber === 'undefined') continue;
+                    kTotal++;
+                    if (Number(ev.actualNumber) === d3) kHits++;
+                }
+                if (kTotal >= 5) {
+                    var kRate = kHits / kTotal;
+                    var kExp  = 1 / rangeSize; // 0.2 expected
+                    if      (kRate >= kExp * 2.5) { sc += 35; layerHits[d3]++; } // very hot digit
+                    else if (kRate >= kExp * 1.5) { sc += 20; layerHits[d3]++; } // above average
+                    else if (kRate < kExp * 0.3)    sc -= 15;                     // very cold
+                    // recency penalty: hit in last 3? likely cooling
+                    for (var ki2 = 0; ki2 < Math.min(3, evalLog.length); ki2++) {
+                        if (evalLog[ki2] && Number(evalLog[ki2].actualNumber) === d3) {
+                            sc -= 20; break;
+                        }
+                    }
+                }
+            }
+
             // J: Multi-layer consensus boost
             if (layerHits[d3] >= 3) sc += 30;
             else if (layerHits[d3] >= 2) sc += 12;
@@ -2206,8 +2232,13 @@
         return cands;
     }
 
-    function updateHudBrain(history) {
+    function updateHudBrain(history, evalLog) {
         if (!Array.isArray(history)||history.length<3) return;
+
+        // Absorb new evaluation log entries from background state
+        if (Array.isArray(evalLog) && evalLog.length > 0) {
+            _hudEvalLog = evalLog.slice(0, 30);
+        }
 
         // ── Trigger server API fetch (async, 8s throttle) ──
         var _activeDur = typeof activeDuration !== 'undefined' ? activeDuration : '30s';
@@ -2241,7 +2272,7 @@
         }
 
         // Always compute local candidates as base (correct size range guaranteed)
-        var localCands = hudBrainCandidates(locked.size, history, accurate);
+        var localCands = hudBrainCandidates(locked.size, history, accurate, _hudEvalLog);
         var cands = localCands;
 
         // Server candidates: validate each is within the correct size range,
@@ -4208,7 +4239,9 @@
             if (elColor) elColor.textContent = effectivePred.colorFormatted || effectivePred.color || (isBig ? 'Green' : 'Red');
             if (elConf) elConf.textContent = `${effectivePred.confidence || 95}%`;
             if (elFoot) elFoot.textContent = `⚡ ${effectivePred.strategyName || 'Unified Pattern Master'}: ${effectivePred.logicType || 'Algorithmic Sureshot'}`;
-            updateHudBrain(onScreenHistory);
+            // Pass settled WIN/LOSE evaluation log for self-calibration (Layer K)
+            var _evalLog = (liveState && liveState.evaluationLog) ? liveState.evaluationLog : _hudEvalLog;
+            updateHudBrain(onScreenHistory, _evalLog);
         } catch (err) {
             if (!isContextValid() || (err && String(err.message).includes('Extension context invalidated'))) {
                 if (countdownInterval) clearInterval(countdownInterval);
