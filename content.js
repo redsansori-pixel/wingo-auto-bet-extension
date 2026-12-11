@@ -1027,17 +1027,20 @@
     // Phase 2 (REAL):  fire only when paper acc >= gate AND >= 2/3 agree.
     // On real loss streak >= 3: enter paper-reload — paper wins needed before resuming.
     const AB_PAPER_WINDOW    = 10;  // rolling accuracy window
-    const AB_PAPER_MIN_ACC   = 55;  // % gate to allow real bets
-    const AB_CONSENSUS_MIN   = 2;   // out of 3 variations must agree
-    const AB_RELOAD_WINS_REQ = 3;   // paper wins needed after a 3+ real loss streak
+    const AB_PAPER_MIN_ACC   = 50;  // % gate — start permissive, tightens after data
+    const AB_CONSENSUS_MIN   = 1;   // at least 1 signal needed (server optional)
+    const AB_RELOAD_WINS_REQ = 2;   // paper wins to exit reload (was 3 — faster recovery)
 
     const _autoBetPaperJournal = []; // [{period, predictedSize, actualSize, hit, ts}]
-    let _autoBetPaperGateOpen       = false;
+    let _autoBetPaperGateOpen       = true;  // START OPEN — gate closes only when acc drops
     let _autoBetPaperGateCheckedAt  = '';
     let _autoBetPaperHits           = 0;   // consecutive paper hits
     let _autoBetRealLossStreak      = 0;
-    let _autoBetPaperReloadMode     = false; // true while reloading after loss streak
+    let _autoBetPaperReloadMode     = false;
     let _autoBetPaperReloadWins     = 0;
+
+    // Signal trace: which signals won/lost on each period
+    const _abSignalTrace = []; // [{period, v1, v2, v3, consensus, actual, hit}]
 
     function _abPaperAccuracy(w) {
         const slice = _autoBetPaperJournal.slice(-(w || AB_PAPER_WINDOW));
@@ -1045,15 +1048,28 @@
         return Math.round((slice.filter(e => e.hit).length / slice.length) * 100);
     }
 
-    function _recordAutoBetPaperResult(period, predictedSize, actualSize) {
+    function _recordAutoBetPaperResult(period, predictedSize, actualSize, variations) {
         const p = String(period).replace(/\D/g, '');
         if (!p || !predictedSize || !actualSize) return;
         if (_autoBetPaperJournal.some(e => e.period === p)) return;
         const hit = predictedSize === actualSize;
         _autoBetPaperJournal.push({ period: p, predictedSize, actualSize, hit, ts: Date.now() });
         if (_autoBetPaperJournal.length > 60) _autoBetPaperJournal.shift();
+
+        // Signal trace: record which individual signals were right
+        if (variations && variations.length) {
+            const trace = { period: p, consensus: predictedSize, actual: actualSize, hit };
+            for (const v of variations) trace[v.source] = v.size;
+            _abSignalTrace.push(trace);
+            if (_abSignalTrace.length > 30) _abSignalTrace.shift();
+        }
+
         const acc = _abPaperAccuracy(AB_PAPER_WINDOW);
-        _autoBetPaperGateOpen = acc >= AB_PAPER_MIN_ACC;
+        // Gate: starts open, closes if acc < threshold AND we have enough data (>= 5 rounds)
+        if (_autoBetPaperJournal.length >= 5) {
+            _autoBetPaperGateOpen = acc >= AB_PAPER_MIN_ACC;
+        }
+
         if (hit) {
             _autoBetPaperHits++;
             if (_autoBetPaperReloadMode) {
@@ -1061,18 +1077,24 @@
                 if (_autoBetPaperReloadWins >= AB_RELOAD_WINS_REQ) {
                     _autoBetPaperReloadMode = false;
                     _autoBetPaperReloadWins = 0;
-                    updateAutoBetLog('🟢 Paper reload complete (' + AB_RELOAD_WINS_REQ + ' wins) — real betting resumes!', '#10B981');
+                    updateAutoBetLog('🟢 Paper reload complete — real betting resumes! acc=' + acc + '%', '#10B981');
                 }
             }
         } else {
             _autoBetPaperHits = 0;
         }
-        console.log('[AB Paper] ' + p + ' → ' + (hit ? '✅' : '❌') + ' | acc=' + acc + '% | gate=' + (_autoBetPaperGateOpen ? 'OPEN' : 'CLOSED') + ' | reload=' + _autoBetPaperReloadMode);
+
+        // Log signal trace — show which source predicted what
+        const traceStr = (variations || []).map(v => v.source + ':' + v.size).join(' | ');
+        const logColor = hit ? '#10B981' : '#F59E0B';
+        updateAutoBetLog((hit ? '📋✅ Paper HIT' : '📋❌ Paper MISS') + ' — ' + predictedSize + ' vs ' + actualSize + ' | ' + (traceStr || 'local') + ' | acc=' + acc + '%', logColor);
+        console.log('[AB Paper] ' + p + ' → ' + (hit ? '✅' : '❌') + ' pred=' + predictedSize + ' actual=' + actualSize + ' | acc=' + acc + '% | gate=' + _autoBetPaperGateOpen);
     }
 
     async function _runPaperVariations(cleanPeriod, history) {
         const variations = [];
-        // V1: Local Multi-Signal AI
+
+        // V1: Local Multi-Signal AI (always available — primary signal)
         try {
             if (typeof WingoEngine !== 'undefined' && WingoEngine.generatePrediction) {
                 const p1 = await WingoEngine.generatePrediction(cleanPeriod, history, 'SMART_AI', 0, {});
@@ -1080,33 +1102,44 @@
                     variations.push({ size: p1.size, conf: Number(p1.confidence) || 70, source: 'LOCAL' });
             }
         } catch(e) {}
-        // V2: Server prediction via background
+
+        // V2: Server prediction — optional, skip fast if unavailable
         try {
             const sp = await new Promise((res) => {
-                const t = setTimeout(() => res(null), 4500);
-                chrome.runtime.sendMessage({
-                    action: 'API_PREDICT',
-                    payload: { period: cleanPeriod, history: history.slice(0, 50), gameType: 'wingo', duration: getActiveDuration() }
-                }, (r) => { clearTimeout(t); res((r && r.success && r.prediction) ? r.prediction : null); });
+                const t = setTimeout(() => res(null), 3000); // 3s timeout — don't hold up the bet
+                try {
+                    chrome.runtime.sendMessage({
+                        action: 'API_PREDICT',
+                        payload: { period: cleanPeriod, history: history.slice(0, 30), gameType: 'wingo', duration: getActiveDuration() }
+                    }, (r) => { clearTimeout(t); res((r && r.success && r.prediction) ? r.prediction : null); });
+                } catch(e2) { clearTimeout(t); res(null); }
             });
             if (sp && (sp.size === 'BIG' || sp.size === 'SMALL'))
                 variations.push({ size: sp.size, conf: Number(sp.confidence) || 75, source: 'SERVER' });
         } catch(e) {}
-        // V3: 5-round momentum-reversal signal
+
+        // V3: Momentum-reversal signal (last 5 rounds majority → bet minority)
         try {
             const h5 = (history || []).slice(0, 5).filter(r => r.size === 'BIG' || r.size === 'SMALL');
             if (h5.length >= 3) {
                 const bigC = h5.filter(r => r.size === 'BIG').length;
+                // Strong bias → mean-revert; balanced → follow V1
                 const v3 = bigC >= 4 ? 'SMALL' : bigC <= 1 ? 'BIG' : (variations[0] ? variations[0].size : 'BIG');
                 variations.push({ size: v3, conf: 65, source: 'MOMENTUM' });
             }
         } catch(e) {}
-        // Weighted majority vote
+
+        // Need at least 1 signal (LOCAL always provides one)
+        if (!variations.length) {
+            return { variations, consensus: 'BIG', agreeing: 0, totalVotes: 0, avgConf: 0 };
+        }
+
+        // Weighted majority vote by confidence
         const tally = { BIG: 0, SMALL: 0 };
         for (const v of variations) tally[v.size] += v.conf;
         const winner = tally.BIG >= tally.SMALL ? 'BIG' : 'SMALL';
         const agreeing = variations.filter(v => v.size === winner).length;
-        const avgConf = variations.length ? Math.round(variations.reduce((s, v) => s + v.conf, 0) / variations.length) : 0;
+        const avgConf = Math.round(variations.reduce((s, v) => s + v.conf, 0) / variations.length);
         return { variations, consensus: winner, agreeing, totalVotes: variations.length, avgConf };
     }
 
@@ -2510,13 +2543,13 @@
         if (liveState && liveState.serverHealth) _hudServerHealth = liveState.serverHealth;
         if (liveState && liveState.stats) _hudVirtualStats = liveState.stats;
 
-        // ── Paper countdown: if countdown still active, just tick the display ──
+        // 8-second countdown removed — predictions reveal instantly on new period
         if (_paperCountdown.active) {
-            _renderPaperCountdownTick();
-            return;
+            clearInterval(_paperCountdown.intervalId);
+            _paperCountdown.active = false;
         }
 
-        // Detect new settled period — trigger 8s paper analysis hold
+        // Detect new settled period
         var _curPeriodKey = (history[0] && history[0].period) ? String(history[0].period) : '';
 
         // ── Trigger server API fetch (async, 8s throttle) ──
@@ -2705,11 +2738,9 @@
         // ✅ SIZE GATE OPEN — paper analysis hold, then render
         var badge = locked.status==='LOCKED' ? '🔒 LOCKED' : locked.status==='STABLE' ? '⚖ STABLE' : accurate ? '✅ ACTIVE' : '🔄 FORMING';
 
-        // ── Paper-first: new settled period → hold 8s before reveal ──
+        // New period detected — reveal immediately (no countdown)
         if (_curPeriodKey && _curPeriodKey !== _paperCountdown.periodKey) {
-            // New period detected — store computed result and start 8s countdown
-            _startPaperCountdown(_curPeriodKey, locked.size, cands, combinedConf, det, badge, usingServer);
-            return; // show countdown; reveal happens after 8s via _revealLockedPrediction()
+            _paperCountdown.periodKey = _curPeriodKey; // mark period as rendered
         }
 
         // ── Render: show precision-locked prediction ──
@@ -4146,77 +4177,79 @@
             const predPeriod = String(currentPrediction.period).replace(/\D/g, '');
             if (predPeriod !== cleanPeriod) return;
 
-            // ── 🧪 PAPER-FIRST GATE: Run 3 signal variations before firing real bet ──
+            // ── 🧪 PAPER-FIRST GATE: Run signal variations, trace which are winning ──
 
-            // Track paper result of PREVIOUS round if we have a pending prediction
+            // Record paper result of PREVIOUS round's prediction vs actual
             if (onScreenHistory && onScreenHistory[0] && currentPrediction && currentPrediction.period) {
                 const prevSettled = onScreenHistory[0];
                 const prevCP = String(prevSettled.period).replace(/\D/g, '');
                 const predCP = String(currentPrediction.period).replace(/\D/g, '');
                 if (predCP && prevCP && prevCP !== predCP && prevSettled.size) {
-                    _recordAutoBetPaperResult(predCP, currentPrediction.size, prevSettled.size);
+                    _recordAutoBetPaperResult(predCP, currentPrediction.size, prevSettled.size, currentPrediction._lastVariations);
                 }
             }
 
-            // Run paper variations for this round (server + local + momentum)
-            updateAutoBetLog('📋 Paper check: running 3 variations...', '#94A3B8');
+            // Run paper variations (LOCAL always fires, SERVER optional, MOMENTUM from history)
             const paperResult = await _runPaperVariations(cleanPeriod, onScreenHistory);
-            const { consensus, agreeing, totalVotes, avgConf } = paperResult;
+            const { variations: paperVars, consensus, agreeing, totalVotes, avgConf } = paperResult;
 
-            // Fuse consensus with current prediction (consensus overrides if confident)
-            if (consensus && agreeing >= AB_CONSENSUS_MIN) {
-                // All signals agree — override prediction size for this bet
+            // Store variations on prediction so next round's recorder can trace them
+            currentPrediction._lastVariations = paperVars;
+
+            // Fuse: consensus always overrides HUD prediction size (best of all signals)
+            if (consensus && totalVotes >= 1) {
                 currentPrediction = Object.assign({}, currentPrediction, {
                     size: consensus,
                     confidence: Math.max(Number(currentPrediction.confidence) || 0, avgConf),
-                    strategyName: 'Paper-First Fusion v1.0 (' + agreeing + '/' + totalVotes + ' agree)'
+                    strategyName: 'Fusion v2 (' + agreeing + '/' + totalVotes + ' agree @ ' + avgConf + '%)'
                 });
                 updateHudUI(currentPrediction);
             }
 
-            // 🔒 PATTERN LOCK: confidence gate
+            // 🔒 CONFIDENCE GATE
             const predConf = Number(currentPrediction.confidence) || 0;
             if (currentPrediction.isLocked || predConf < PATTERN_LOCK_MIN_CONFIDENCE) {
                 patternLockConsecutiveHigh = 0;
-                updateAutoBetLog('🔒 Lock: conf ' + predConf + '% < ' + PATTERN_LOCK_MIN_CONFIDENCE + '% — paper only', '#F59E0B');
+                updateAutoBetLog('🔒 Conf ' + predConf + '% < ' + PATTERN_LOCK_MIN_CONFIDENCE + '% — paper trace only', '#F59E0B');
                 return;
             }
             patternLockConsecutiveHigh = Math.min(patternLockConsecutiveHigh + 1, 10);
 
-            // 🗳️ CONSENSUS GATE: Need >= 2/3 variations to agree
-            if (agreeing < AB_CONSENSUS_MIN) {
-                updateAutoBetLog('⚠️ Paper: ' + agreeing + '/' + totalVotes + ' agree — signals split, skipping real bet', '#F59E0B');
-                console.log('[AB Paper] Consensus too low: ' + agreeing + '/' + totalVotes + ' → skipping period ' + cleanPeriod);
-                return; // paper-only round
-            }
-
-            // 📊 PAPER ACCURACY GATE: check rolling paper accuracy
-            const curAcc = _abPaperAccuracy(AB_PAPER_WINDOW);
-            if (!_autoBetPaperGateOpen) {
-                updateAutoBetLog('📊 Paper acc ' + curAcc + '% < ' + AB_PAPER_MIN_ACC + '% — paper-only round (reloading...)', '#F59E0B');
-                return; // skip real bet, let paper keep running
-            }
-
-            // 🔄 PAPER RELOAD: after real loss streak, wait for paper recovery
-            if (_autoBetPaperReloadMode) {
-                updateAutoBetLog('🔄 Reload mode: ' + _autoBetPaperReloadWins + '/' + AB_RELOAD_WINS_REQ + ' paper wins — skipping real bet', '#38BDF8');
+            // 🗳️ CONSENSUS GATE: Need >= AB_CONSENSUS_MIN (1) signal to agree
+            if (totalVotes < AB_CONSENSUS_MIN) {
+                updateAutoBetLog('⚠️ No signals available — skipping this round', '#F59E0B');
                 return;
             }
 
-            // 🛡️ SAFE MODE: after Level 3+ loss, hold until 1 paper win confirmed
+            // 📊 PAPER ACCURACY GATE (enforced only after 5+ rounds of data)
+            const curAcc = _abPaperAccuracy(AB_PAPER_WINDOW);
+            if (!_autoBetPaperGateOpen && _autoBetPaperJournal.length >= 5) {
+                updateAutoBetLog('📊 Paper acc ' + curAcc + '% < ' + AB_PAPER_MIN_ACC + '% — holding for recovery', '#F59E0B');
+                return;
+            }
+
+            // 🔄 PAPER RELOAD: after 3+ real losses, hold until paper recovers
+            if (_autoBetPaperReloadMode) {
+                updateAutoBetLog('🔄 Reload: need ' + AB_RELOAD_WINS_REQ + ' paper wins, got ' + _autoBetPaperReloadWins + ' — holding real bet', '#38BDF8');
+                return;
+            }
+
+            // 🛡️ SAFE MODE: hold real bet after L3/L4 loss until 1 paper win
             if (isAutoBetSafeMode && autoBetLevel >= 4) {
                 if (safeModePaperWins < 1) {
-                    updateAutoBetLog('🛡️ Safe mode: waiting for 1 paper win (' + safeModePaperWins + '/1)...', '#38BDF8');
+                    updateAutoBetLog('🛡️ Safe mode: need 1 paper win (' + safeModePaperWins + '/1) before LVL ' + autoBetLevel, '#38BDF8');
                     return;
                 }
                 isAutoBetSafeMode = false;
                 safeModePaperWins = 0;
                 saveAutoBetLevelState();
                 updateAutoBetUI();
-                updateAutoBetLog('🚀 Safe mode exited! Resuming LVL ' + autoBetLevel + ' (paper acc=' + curAcc + '%, ' + agreeing + '/' + totalVotes + ' agree)', '#10B981');
+                updateAutoBetLog('🚀 Safe mode cleared! acc=' + curAcc + '% — resuming LVL ' + autoBetLevel, '#10B981');
             }
 
-            updateAutoBetLog('✅ Paper gate: ' + curAcc + '% acc | ' + agreeing + '/' + totalVotes + ' → ' + consensus + ' @ ' + avgConf + '% — FIRING real bet!', '#10B981');
+            // ALL GATES PASSED — log and fire
+            const sigStr = paperVars.map(v => v.source + ':' + v.size).join(' | ');
+            updateAutoBetLog('🎯 FIRING → ' + consensus + ' @ ' + avgConf + '% | ' + sigStr + ' | paper acc=' + curAcc + '%', '#10B981');
 
             // ATOMIC LOCK PERIOD IMMEDIATELY BEFORE DISPATCHING EXECUTION!
             lockPeriodAsPlaced(cleanPeriod);
