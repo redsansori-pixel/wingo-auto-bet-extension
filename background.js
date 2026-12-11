@@ -681,72 +681,40 @@ chrome.runtime.onConnect.addListener(port =>
     return null;
   }
 
-  // ── SERVER API PREDICT ──────────────────────────────────────────────────
+  // ── SERVER API PREDICT (no key / fingerprint required) ─────────────────
   if (msgAction === 'API_PREDICT') {
     (async () => {
       try {
-        const cfg = await chrome.storage.local.get(['wingoPredApiKey', 'wingoPredDeviceId', 'wingoPredServerTier']);
-
-        // Stable device ID — generate once, persist forever
-        let deviceId = cfg.wingoPredDeviceId;
-        if (!deviceId) {
-          deviceId = generateDeviceId();
-          await chrome.storage.local.set({ wingoPredDeviceId: deviceId });
-        }
-
-        // Auto-connect: use stored key, or bootstrap a session automatically.
-        // No manual key entry ever required.
-        let apiKey = cfg.wingoPredApiKey;
-        if (!apiKey) {
-          const bootstrapKey = await bootstrapServerSession(deviceId);
-          apiKey = bootstrapKey || ('ext-' + deviceId.slice(6, 22));
-          await chrome.storage.local.set({ wingoPredApiKey: apiKey });
-        }
-
         const history  = (payload && payload.history)  || [];
         const gameType = (payload && payload.gameType) || 'wingo';
         const period   = (payload && payload.period)   || '30s';
         const targetId = (payload && payload.targetId) || '';
 
-        // Signed request: timestamp-based nonce + HMAC device signature
-        const ts  = Math.floor(Date.now() / 60000);
-        const sig = await computeDeviceSignature(deviceId, ts);
-
         const controller = new AbortController();
-        const tid = setTimeout(() => controller.abort(), 10000);
+        const tid = setTimeout(() => controller.abort(), 8000);
         const res = await fetch('https://server.wingoaibot.com/api/v1/extension/predict', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             'Accept': 'application/json',
             'X-Client': 'wingo-extension',
-            'X-Client-Version': '1.1',
-            'X-Device-Signature': sig,
-            'Authorization': 'Bearer ' + apiKey
+            'X-Client-Version': '1.1'
           },
           signal: controller.signal,
-          body: JSON.stringify({
-            apiKey, deviceId, gameType, period, targetId,
-            timestamp: ts, signature: sig,
-            history: history.slice(0, 100)
-          })
+          body: JSON.stringify({ gameType, period, targetId, history: history.slice(0, 100) })
         });
         clearTimeout(tid);
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
 
-        if (res.status === 401 || (data && data.reason === 'AUTH_REQUIRED')) {
-          // Key rejected — wipe it and immediately try to bootstrap a new session
-          await chrome.storage.local.remove(['wingoPredApiKey', 'wingoPredServerTier']);
-          const retryKey = await bootstrapServerSession(deviceId);
-          // Report silently — next predict call will use the new key if bootstrap succeeded
-          return sendFn({ success: false, reason: 'AUTH_REQUIRED', retryScheduled: !!retryKey });
+        // Accept { prediction: {...} } or { data: {...} } or the object itself
+        const pred = data.prediction || data.data || (data.size ? data : null);
+        if (pred && (pred.size === 'BIG' || pred.size === 'SMALL')) {
+          pred.fromServer = true;
+          if (data.tier) chrome.storage.local.set({ wingoPredServerTier: data.tier });
+          return sendFn({ success: true, prediction: pred, tier: data.tier || 'free' });
         }
-        if (!res.ok || !data.success) {
-          return sendFn({ success: false, reason: data.reason || 'API_ERROR',
-            message: data.message || ('Server error ' + res.status) });
-        }
-        if (data.tier) chrome.storage.local.set({ wingoPredServerTier: data.tier });
-        sendFn({ success: true, prediction: data.prediction, tier: data.tier || 'vip' });
+        // Server responded but no usable prediction
+        sendFn({ success: false, reason: 'NO_PREDICTION', message: data.message || 'Server returned no prediction' });
       } catch (err) {
         sendFn({ success: false, reason: 'FETCH_ERROR', message: err.message || 'Network error' });
       }

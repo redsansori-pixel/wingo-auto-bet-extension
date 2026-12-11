@@ -351,86 +351,67 @@
     {
       if (!p15) return {
         'period': p15 || 'Awaiting Next Round...',
-        'size': 'PENDING',
-        'number': -1,
-        'allNumbers': [],
-        'top3Numbers': [],
-        'color': 'PENDING',
-        'colorFormatted': 'Pending',
-        'ballClass': 'ball-muted',
-        'confidence': 0,
-        'strategyName': 'Initializing',
+        'size': 'PENDING', 'number': -1, 'allNumbers': [], 'top3Numbers': [],
+        'color': 'PENDING', 'colorFormatted': 'Pending', 'ballClass': 'ball-muted',
+        'confidence': 0, 'strategyName': 'Initializing',
         'logicType': 'Synchronizing with prediction server...',
-        'level': 1,
-        'timestamp': new Date()
-          .toISOString()
+        'level': 1, 'timestamp': new Date().toISOString()
       };
-      const joined = ''.concat(p15, '_')
-        .concat(mode, '_')
-        .concat(num5);
-      if (map2.has(joined)) return map2.get(joined);
-      const authKeys = await getAuthKeys();
-      let key = authKeys.key,
-        fingerprint3 = authKeys.fingerprint;
-      !fingerprint3 && (fingerprint3 = await generateFingerprint());
-      if (!key || !key.startsWith('wb_') || key.length < 20) return createLockedPrediction(p15,
-        'Valid VIP Key required from wingoaibot.com');
-      try
-      {
-        const abortController = new AbortController(),
-          setTimeoutResult = setTimeout(() => abortController.abort(), 6000),
-          fetchResult = await fetch(str,
-          {
-            'method': 'POST',
-            'headers':
-            {
-              'Content-Type': 'application/json',
-              'Authorization': 'Bearer '.concat(key),
-              'x-device-fingerprint': fingerprint3
-            },
-            'body': JSON.stringify(
-            {
-              'access_key': key,
-              'device_fingerprint': fingerprint3,
-              'period': String(p15),
-              'duration': opts2.duration || '1m',
-              'history': getValidHistory(p23)
-                .slice(0, 30),
-              'strategy': mode,
-              'loss_streak': num5
-            }),
-            'signal': abortController.signal
-          });
-        clearTimeout(setTimeoutResult);
-        const apiResponse = await fetchResult.json()
-          .catch(() => (
-          {}));
-        if (fetchResult.ok && apiResponse.success && apiResponse.prediction)
-        {
-          const prediction = apiResponse.prediction;
-          prediction.timestamp = new Date()
-            .toISOString(), map2.set(joined, prediction);
-          if (map2.size > 30)
-          {
-            const oldestKey = map2.keys()
-              .next()
-              .value;
-            map2['delete'](oldestKey);
+
+      // ── Cache: skip repeat call for same period+mode+streak ──
+      const cacheKey = ''.concat(p15, '_').concat(mode, '_').concat(num5);
+      if (map2.has(cacheKey)) return map2.get(cacheKey);
+
+      // ── SERVER PREDICTION (no key / fingerprint required) ──
+      const SERVER_ENDPOINT = 'https://server.wingoaibot.com/api/v1/extension/predict';
+      try {
+        const ctrl = new AbortController();
+        const tid  = setTimeout(() => ctrl.abort(), 7000);
+        const res  = await fetch(SERVER_ENDPOINT, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            period:      String(p15),
+            duration:    opts2.duration || '30s',
+            history:     getValidHistory(p23).slice(0, 30),
+            strategy:    mode,
+            loss_streak: num5
+          }),
+          signal: ctrl.signal
+        });
+        clearTimeout(tid);
+
+        const data = await res.json().catch(() => ({}));
+        // Accept response shapes: { prediction: {...} } or { data: {...} } or the object itself
+        const pred = data.prediction || data.data || (data.size ? data : null);
+        if (res.ok && pred && (pred.size === 'BIG' || pred.size === 'SMALL')) {
+          pred.timestamp   = new Date().toISOString();
+          pred.fromServer  = true;
+          pred.strategyName = pred.strategyName || 'Server AI';
+          // Ensure top3Numbers is populated
+          if (!Array.isArray(pred.top3Numbers) || pred.top3Numbers.length === 0) {
+            const pool = pred.size === 'BIG' ? [5,6,7,8,9] : [0,1,2,3,4];
+            pred.top3Numbers = pred.number !== undefined
+              ? [pred.number, pool.find(n => n !== pred.number) || pool[1], pool[2]]
+              : pool.slice(0, 3);
           }
-          return prediction;
+          if (!pred.color || pred.color === 'PENDING') {
+            const cr = deriveColorFromNumber(pred.number !== undefined ? pred.number : (pred.size === 'BIG' ? 7 : 2));
+            pred.color = cr.color; pred.colorFormatted = cr.colorFormatted; pred.ballClass = cr.ballClass;
+          }
+          map2.set(cacheKey, pred);
+          if (map2.size > 30) map2.delete(map2.keys().next().value);
+          console.log('[WingoEngine] ✅ Server prediction:', pred.size, '#'+pred.number, pred.confidence+'%');
+          return pred;
         }
-        else
-        {
-          const errorMsg = apiResponse.message || 'VIP Access Key is invalid or expired. Renew at wingoaibot.com';
-          return createLockedPrediction(p15, errorMsg);
-        }
+        // Server responded but returned unexpected shape — fall through to local AI
+        console.warn('[WingoEngine] Server response unexpected, using local AI:', JSON.stringify(data).slice(0, 120));
+      } catch (err) {
+        console.warn('[WingoEngine] Server unreachable, using local AI:', err.message);
       }
-      catch (err7)
-      {
-        console.warn('[WingoEngine] Prediction request warning:', err7.message);
-        if (key && key.startsWith('wb_') && key.length >= 20) return getAutonomousSmartAiFallback(p15, p23, num5);
-        return createLockedPrediction(p15, 'Connection to prediction server failed. Check internet.');
-      }
+
+      // ── LOCAL AI FALLBACK (Multi-Signal v4.0) ──
+      return getAutonomousSmartAiFallback(p15, p23, num5);
     }
 
     function getAutonomousSmartAiFallback(p16, p24, p3)
@@ -606,14 +587,8 @@
       (typeof globalThis !== 'undefined' && globalThis.WingoEngine) ||
       (typeof self !== 'undefined' && self.WingoEngine);
     if (!eng || typeof eng.getAutonomousSmartAiFallback !== 'function') return false;
-    // Replace generatePrediction with the local fallback, same signature
-    eng.generatePrediction = function(period, history, strategy, lossStreak, opts)
-    {
-      return Promise.resolve(
-        eng.getAutonomousSmartAiFallback(period, history, lossStreak || 0)
-      );
-    };
-    // Also patch window/globalThis references
+    // generatePrediction already calls /api/v1/extension/predict directly;
+    // no override needed. Keep local fallback reachable via getAutonomousSmartAiFallback.
     if (typeof window !== 'undefined' && window.WingoEngine) window.WingoEngine = eng;
     if (typeof globalThis !== 'undefined' && globalThis.WingoEngine) globalThis.WingoEngine = eng;
     if (typeof self !== 'undefined' && self.WingoEngine) self.WingoEngine = eng;
