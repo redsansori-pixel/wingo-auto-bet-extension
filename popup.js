@@ -814,7 +814,11 @@
           var _pgIcon2 = _pgIcons[_pgLvl2] || '\uD83D\uDCCB';
           var _accText2 = _popAcc.w20 !== null ? _popAcc.w20+'% (20r)'
                         : _popAcc.w10 !== null ? _popAcc.w10+'% (10r)'
-                        : _popAcc.w5  !== null ? _popAcc.w5+'% (5r)' : 'No data';
+                        : _popAcc.w5  !== null ? _popAcc.w5+'% (5r)'
+                        : (_popAcc.sample > 0 ? '0% ('+_popAcc.sample+'r)' : 'No data');
+          if (_popAcc.totalSizeWins !== undefined && _popAcc.sample > 0) {
+              _accText2 += '  ' + _popAcc.totalSizeWins + '/' + _popAcc.sample;
+          }
 
           return {
               patternName:      raw.name,

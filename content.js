@@ -2345,7 +2345,15 @@
             };
             var lvl = gate.level || 'PAPER';
             var cfg = LCFG[lvl] || LCFG.PAPER;
-            var accText = acc.w20 !== null ? acc.w20+'% (20r)' : acc.w10 !== null ? acc.w10+'% (10r)' : acc.w5 !== null ? acc.w5+'% (5r)' : 'No data';
+            // Best accuracy window (size-based, longest available)
+            var accText = acc.w20 !== null ? acc.w20+'% (20r)'
+                        : acc.w10 !== null ? acc.w10+'% (10r)'
+                        : acc.w5  !== null ? acc.w5+'% (5r)'
+                        : (acc.sample > 0 ? '0% ('+acc.sample+'r)' : 'No data');
+            // Also show running size-wins / total
+            if (acc.totalSizeWins !== undefined && acc.sample > 0) {
+                accText += '  ' + acc.totalSizeWins + '/' + acc.sample;
+            }
             var srvText = srvOk ? ('🌐 '+(latMs ? latMs+'ms' : 'OK')) : '🔴 Offline';
             var el = document.getElementById('hudPaperStatus');
             if (!el) {
@@ -2395,10 +2403,11 @@
             var elFH2 = document.getElementById('hudForecastSize');
             if (elFH2) { elFH2.textContent = 'WAIT'; elFH2.className = 'hud-forecast-size hud-size-pending'; }
             var elFtH2 = document.getElementById('hudStrategyFootnote');
+            // Paper-first: show what paper engine is computing before gate opens
+            var _pgLvlW = _hudPaperGate.level || 'PAPER';
             var waitInfo = _apiStatus === 'loading'
                 ? '📡 Connecting to Server AI...'
-                : (locked.conf >= 80 ? '📶 Building signal — ' + locked.conf + '%'
-                                     : '📡 Analysing pattern — ' + locked.conf + '%');
+                : '['+_pgLvlW+'] 📋 PAPER COMPUTING — ' + locked.conf + '% signal strength';
             if (elFtH2) elFtH2.textContent = waitInfo;
             var elCfH2 = document.getElementById('hudConfidence');
             if (elCfH2) elCfH2.textContent = locked.conf + '%';

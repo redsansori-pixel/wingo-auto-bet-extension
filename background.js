@@ -302,11 +302,14 @@ function evaluateSettledPrediction(record, duration3)
   if (state.evaluationLog.length > 100) state.evaluationLog.pop();
 
   // ── Paper-First: journal this settled round and recompute accuracy gate ──
+  // sizeWin = primary accuracy metric (BIG/SMALL correct) — drives the gate.
+  // numberWin = bonus metric (exact digit hit).
+  const sizeWin = (state.currentPrediction.size === record.size);
   const paperEntry = {
     period: record.period, duration: duration3,
     paperSize: state.currentPrediction.size, actualSize: record.size,
     paperNum: state.currentPrediction.number, actualNum: record.number,
-    win: isWin, ts: Date.now()
+    sizeWin: sizeWin, win: isWin, ts: Date.now()
   };
   state.paperJournal.unshift(paperEntry);
   if (state.paperJournal.length > 50) state.paperJournal.pop();
@@ -320,30 +323,62 @@ function evaluateSettledPrediction(record, duration3)
 
 function _recomputePaperGate() {
   const j = state.paperJournal;
-  const wins = (arr) => arr.filter(e => e.win).length;
-  const w5  = j.length >= 5  ? wins(j.slice(0,5))  / 5  : null;
-  const w10 = j.length >= 10 ? wins(j.slice(0,10)) / 10 : null;
-  const w20 = j.length >= 20 ? wins(j.slice(0,20)) / 20 : null;
+  // Migrate old entries that only have win but not sizeWin (backfill from size fields)
+  for (const e of j) {
+    if (e.sizeWin === undefined && e.paperSize !== undefined && e.actualSize !== undefined) {
+      e.sizeWin = (e.paperSize === e.actualSize);
+    }
+  }
+  // Use SIZE accuracy (BIG/SMALL correct) as the primary gate metric.
+  // Number accuracy is logged but does not gate the prediction display.
+  const szW = (arr) => arr.filter(e => e.sizeWin === true).length;
+  const numW = (arr) => arr.filter(e => e.win === true).length;
+
+  const slice5  = j.slice(0, 5);
+  const slice10 = j.slice(0, 10);
+  const slice20 = j.slice(0, 20);
+
+  const sw5  = j.length >= 5  ? szW(slice5)  : null;
+  const sw10 = j.length >= 10 ? szW(slice10) : null;
+  const sw20 = j.length >= 20 ? szW(slice20) : null;
+  const nw5  = j.length >= 5  ? numW(slice5)  : null;
+  const nw10 = j.length >= 10 ? numW(slice10) : null;
+  const nw20 = j.length >= 20 ? numW(slice20) : null;
+
+  // Accuracy as percentage (size wins)
+  const p = (n, d) => d > 0 ? Math.round(n / d * 100) : null;
+
   state.paperAccuracy = {
-    w5:  w5  !== null ? Math.round(w5*100)  : null,
-    w10: w10 !== null ? Math.round(w10*100) : null,
-    w20: w20 !== null ? Math.round(w20*100) : null,
-    sample: j.length
+    w5:  j.length >= 5  ? p(sw5, 5)   : null,
+    w10: j.length >= 10 ? p(sw10, 10) : null,
+    w20: j.length >= 20 ? p(sw20, 20) : null,
+    nw5:  j.length >= 5  ? p(nw5, 5)   : null,
+    nw10: j.length >= 10 ? p(nw10, 10) : null,
+    nw20: j.length >= 20 ? p(nw20, 20) : null,
+    sample: j.length,
+    // Running totals for running accuracy display
+    totalSizeWins: szW(j), totalWins: numW(j)
   };
-  // Best available window (longest first for stability)
-  const best = w20 !== null ? w20 : (w10 !== null ? w10 : (w5 !== null ? w5 : null));
+
+  // Gate on best available size-accuracy window (longest first = most stable)
+  const best = sw20 !== null ? sw20 / 20
+             : sw10 !== null ? sw10 / 10
+             : sw5  !== null ? sw5  / 5
+             : null;
+  const pct = best !== null ? Math.round(best * 100) : null;
+
   if (best === null) {
-    state.liveGate = { unlocked: false, level: 'PAPER', reason: 'Calibrating — need 5 rounds' };
-  } else if (best < 0.40) {
-    state.liveGate = { unlocked: false, level: 'PAPER', reason: `${Math.round(best*100)}% — below threshold` };
-  } else if (best < 0.55) {
-    state.liveGate = { unlocked: false, level: 'TESTING', reason: `${Math.round(best*100)}% — building confidence` };
-  } else if (best < 0.65) {
-    state.liveGate = { unlocked: true,  level: 'LIVE',    reason: `${Math.round(best*100)}% — live unlocked` };
+    state.liveGate = { unlocked: false, level: 'PAPER',   reason: 'Calibrating — need 5 rounds', pct: null };
+  } else if (best < 0.45) {
+    state.liveGate = { unlocked: false, level: 'PAPER',   reason: pct + '% size acc — below threshold', pct };
+  } else if (best < 0.58) {
+    state.liveGate = { unlocked: false, level: 'TESTING', reason: pct + '% size acc — building confidence', pct };
+  } else if (best < 0.68) {
+    state.liveGate = { unlocked: true,  level: 'LIVE',    reason: pct + '% size acc — live unlocked', pct };
   } else if (best < 0.80) {
-    state.liveGate = { unlocked: true,  level: 'SURE',    reason: `${Math.round(best*100)}% — high confidence` };
+    state.liveGate = { unlocked: true,  level: 'SURE',    reason: pct + '% size acc — high confidence', pct };
   } else {
-    state.liveGate = { unlocked: true,  level: 'LOCKED',  reason: `${Math.round(best*100)}% — SURE SHOT` };
+    state.liveGate = { unlocked: true,  level: 'LOCKED',  reason: pct + '% size acc — SURE SHOT', pct };
   }
 }
 
