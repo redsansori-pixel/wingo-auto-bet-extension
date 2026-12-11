@@ -1785,6 +1785,145 @@
     var _hudPaperGate = { unlocked: false, level: 'PAPER', reason: 'Calibrating…' };
     var _hudPaperAccuracy = { w5: null, w10: null, w20: null, sample: 0 };
     var _hudServerHealth = { ok: false, latencyMs: null };
+
+    // ── Paper countdown: 8-second hold before prediction reveals ─────────────
+    var _paperCountdown = {
+        active: false, remaining: 8, intervalId: null,
+        periodKey: null,          // history[0].period that triggered this countdown
+        lockedSize: null, lockedCands: null, lockedConf: null,
+        lockedDet: null, lockedBadge: null, lockedUsingServer: false
+    };
+
+    function _startPaperCountdown(periodKey, size, cands, conf, det, badge, usingServer) {
+        if (_paperCountdown.active && _paperCountdown.periodKey === periodKey) return;
+        clearInterval(_paperCountdown.intervalId);
+        _paperCountdown = {
+            active: true, remaining: 8, intervalId: null,
+            periodKey: periodKey,
+            lockedSize: size, lockedCands: cands, lockedConf: conf,
+            lockedDet: det, lockedBadge: badge, lockedUsingServer: usingServer
+        };
+        _renderPaperCountdownTick();
+        _paperCountdown.intervalId = setInterval(function() {
+            if (!_paperCountdown.active) { clearInterval(_paperCountdown.intervalId); return; }
+            _paperCountdown.remaining = Math.max(0, _paperCountdown.remaining - 1);
+            _renderPaperCountdownTick();
+            if (_paperCountdown.remaining <= 0) {
+                clearInterval(_paperCountdown.intervalId);
+                _paperCountdown.active = false;
+                _revealLockedPrediction();
+            }
+        }, 1000);
+    }
+
+    function _renderPaperCountdownTick() {
+        var r = _paperCountdown.remaining;
+        var pgLvl = _hudPaperGate.level || 'PAPER';
+        var acc = _hudPaperAccuracy;
+        var accStr = acc.w20 !== null ? acc.w20+'%' : acc.w10 !== null ? acc.w10+'%' : acc.w5 !== null ? acc.w5+'%' : '…';
+
+        // Forecast: show countdown
+        var elF = document.getElementById('hudForecastSize');
+        if (elF) { elF.textContent = r > 0 ? r + 's' : '…'; elF.className = 'hud-forecast-size hud-size-pending'; }
+
+        // Footnote
+        var elFt = document.getElementById('hudStrategyFootnote');
+        if (elFt) elFt.textContent = '['+pgLvl+'] 📋 PAPER ANALYSIS — Acc: '+accStr+'  ·  '+r+'s to reveal';
+
+        // Confidence
+        var elCf = document.getElementById('hudConfidence');
+        if (elCf) elCf.textContent = accStr;
+
+        // Mini size
+        var elMn = document.getElementById('hudMiniSize');
+        if (elMn) { elMn.textContent = r+'s'; elMn.style.color = '#F59E0B'; }
+
+        // Balls: show placeholders
+        for (var bi = 0; bi < 3; bi++) {
+            var bEl2 = document.getElementById(['hudBall1','hudBall2','hudBall3'][bi]);
+            var cEl2 = document.getElementById(['hudColor1','hudColor2','hudColor3'][bi]);
+            if (bEl2) { bEl2.textContent = '?'; bEl2.className = 'hud-ball'; bEl2.style.boxShadow = ''; bEl2.style.border = ''; }
+            if (cEl2) { cEl2.textContent = '...'; cEl2.style.color = '#475569'; }
+        }
+
+        // Paper status bar
+        var pEl = document.getElementById('hudPaperStatus');
+        if (pEl) {
+            pEl.innerHTML = '<span>📋 PAPER COMPUTING — hold '+r+'s</span><span>'+accStr+' acc</span>';
+        }
+    }
+
+    function _revealLockedPrediction() {
+        // Render the prediction that was computed before the countdown
+        var size    = _paperCountdown.lockedSize;
+        var cands   = _paperCountdown.lockedCands;
+        var conf    = _paperCountdown.lockedConf;
+        var det     = _paperCountdown.lockedDet || {};
+        var badge   = _paperCountdown.lockedBadge || '✅ ACTIVE';
+        var usSrv   = _paperCountdown.lockedUsingServer;
+        var pgLvl   = _hudPaperGate.level || 'PAPER';
+        var acc     = _hudPaperAccuracy;
+        var accStr  = acc.w20 !== null ? acc.w20+'%' : acc.w10 !== null ? acc.w10+'%' : acc.w5 !== null ? acc.w5+'%' : '…';
+        var srvT    = _hudServerHealth.ok ? '🌐 '+(_hudServerHealth.latencyMs||'')+'ms' : '🔴 Offline';
+
+        if (!size || !cands || !cands.length) return;
+        var isBig = size === 'BIG';
+
+        // SIZE banner
+        var elForecast2 = document.getElementById('hudForecastSize');
+        if (elForecast2) { elForecast2.textContent = size; elForecast2.className = 'hud-forecast-size ' + (isBig ? 'hud-size-big' : 'hud-size-small'); }
+        var elMini2 = document.getElementById('hudMiniSize');
+        if (elMini2) { elMini2.textContent = size; elMini2.style.color = isBig ? '#818CF8' : '#34D399'; }
+        var elLnch2 = document.getElementById('launcherBadge');
+        if (elLnch2) { elLnch2.textContent = size; elLnch2.style.background = isBig ? '#818CF8' : '#34D399'; }
+
+        // Confidence
+        var elConf2 = document.getElementById('hudConfidence');
+        if (elConf2) elConf2.textContent = conf + '%';
+
+        // Footnote with paper print summary
+        var elFoot2 = document.getElementById('hudStrategyFootnote');
+        var srvLabel2 = usSrv ? '🌐 SERVER AI' : '🧠 LOCAL AI';
+        if (elFoot2) elFoot2.textContent = '['+pgLvl+'] '+srvLabel2+'  ·  PAPER PRINT  ·  '+badge+'  ·  Acc:'+accStr+'  ·  '+srvT;
+
+        // Paper status bar
+        var pEl2 = document.getElementById('hudPaperStatus');
+        if (pEl2) {
+            var pgIcon = {PAPER:'📋',TESTING:'🔬',LIVE:'🟢',SURE:'⭐',LOCKED:'🔒'}[pgLvl] || '📋';
+            pEl2.innerHTML = '<span>'+pgIcon+' '+pgLvl+' — PAPER PRINT RELEASED</span><span>'+accStr+' acc · '+srvT+'</span>';
+        }
+
+        // 3 Lucky Numbers balls
+        var ballIds2  = ['hudBall1','hudBall2','hudBall3'];
+        var colorIds2 = ['hudColor1','hudColor2','hudColor3'];
+        var HUD_COLOR_CLASS2 = { 'V+Red':'hud-ball-dual-red','V+Grn':'hud-ball-dual-green','Red':'hud-ball-red','Green':'hud-ball-green' };
+        var rankColors2 = ['#10B981', '#818CF8', '#64748B'];
+        for (var bi2 = 0; bi2 < 3; bi2++) {
+            var cand2 = cands[bi2];
+            var bEl3 = document.getElementById(ballIds2[bi2]);
+            var cEl3 = document.getElementById(colorIds2[bi2]);
+            if (bEl3 && cand2) {
+                var n2 = cand2.num !== undefined ? cand2.num : cand2.number;
+                bEl3.textContent = String(n2);
+                var bc2 = HUD_COLOR_CLASS2[cand2.color] || (n2===0?'hud-ball-dual-red':n2===5?'hud-ball-dual-green':[1,3,7,9].indexOf(n2)>=0?'hud-ball-green':'hud-ball-red');
+                bEl3.className = 'hud-ball ' + bc2;
+                if (bi2 === 0) { bEl3.style.boxShadow = '0 0 8px 2px rgba(16,185,129,0.6)'; bEl3.style.border = '2px solid #10B981'; }
+                else { bEl3.style.boxShadow = ''; bEl3.style.border = ''; }
+                if (cEl3) {
+                    cEl3.textContent = (cand2.rank || ['SURE SHOT','TRAIL 2','TRAIL 3'][bi2]) + ' · ' + (cand2.prob || '--') + '%';
+                    cEl3.style.color = rankColors2[bi2];
+                    cEl3.style.fontWeight = bi2 === 0 ? '800' : '600';
+                }
+            }
+        }
+        var elMnB2 = document.getElementById('hudMiniBalls');
+        if (elMnB2 && cands.length >= 3) {
+            var n0 = cands[0].num !== undefined ? cands[0].num : cands[0].number;
+            var n1 = cands[1].num !== undefined ? cands[1].num : cands[1].number;
+            var n2b = cands[2].num !== undefined ? cands[2].num : cands[2].number;
+            elMnB2.textContent = '🎯' + n0 + '  ' + n1 + '  ' + n2b;
+        }
+    }
     var _hudLastRemainingSeconds = 999;
     var _hudLastBrainPred = null;
     var _hudLastSettledPeriod = null;
@@ -2247,6 +2386,15 @@
         if (liveState && liveState.paperAccuracy) _hudPaperAccuracy = liveState.paperAccuracy;
         if (liveState && liveState.serverHealth) _hudServerHealth = liveState.serverHealth;
 
+        // ── Paper countdown: if countdown still active, just tick the display ──
+        if (_paperCountdown.active) {
+            _renderPaperCountdownTick();
+            return;
+        }
+
+        // Detect new settled period — trigger 8s paper analysis hold
+        var _curPeriodKey = (history[0] && history[0].period) ? String(history[0].period) : '';
+
         // ── Trigger server API fetch (async, 8s throttle) ──
         var _activeDur = typeof activeDuration !== 'undefined' ? activeDuration : '30s';
         var _targetId  = (history[0] && history[0].period) ? String(history[0].period) : '';
@@ -2423,9 +2571,17 @@
             combinedConf = Math.round((hits / _hudHitLog.length) * 100);
         }
 
-        // ✅ SIZE GATE OPEN — render prediction with calibrated confidence
-        // ── Render: show precision-locked prediction ──
+        // ✅ SIZE GATE OPEN — paper analysis hold, then render
         var badge = locked.status==='LOCKED' ? '🔒 LOCKED' : locked.status==='STABLE' ? '⚖ STABLE' : accurate ? '✅ ACTIVE' : '🔄 FORMING';
+
+        // ── Paper-first: new settled period → hold 8s before reveal ──
+        if (_curPeriodKey && _curPeriodKey !== _paperCountdown.periodKey) {
+            // New period detected — store computed result and start 8s countdown
+            _startPaperCountdown(_curPeriodKey, locked.size, cands, combinedConf, det, badge, usingServer);
+            return; // show countdown; reveal happens after 8s via _revealLockedPrediction()
+        }
+
+        // ── Render: show precision-locked prediction ──
         var isBig = locked.size === 'BIG';
 
         // Override HUD forecast size with brain result
@@ -2519,24 +2675,30 @@
                 // ── Paper-First result print ──
                 // Show paper journal outcome before next prediction starts
                 var _pgLvl = _hudPaperGate.level || 'PAPER';
+                var _pacc  = _hudPaperAccuracy;
+                var _paccStr = _pacc.w20 !== null ? _pacc.w20+'%'
+                             : _pacc.w10 !== null ? _pacc.w10+'%'
+                             : _pacc.w5  !== null ? _pacc.w5+'%' : '';
+                var _pwins = (_pacc.totalSizeWins !== undefined && _pacc.sample > 0)
+                             ? ' ['+_pacc.totalSizeWins+'/'+_pacc.sample+' = '+_paccStr+']' : '';
                 var _paperPrint = '['+_pgLvl+'] PAPER PRINT: ';
                 if (sizeMatch && hitRank === 0) {
-                    elLastResult.textContent = _paperPrint + '🎰 JACKPOT — ' + actualNum + ' (' + actualSize + ')' + _hitSuffix;
+                    elLastResult.textContent = _paperPrint + '🎰 JACKPOT — ' + actualNum + ' (' + actualSize + ')' + _pwins + _hitSuffix;
                     elLastResult.style.color = '#F59E0B';
                     elLastResult.style.fontWeight = '900';
                     elLastResult.style.textShadow = '0 0 8px rgba(245,158,11,0.8)';
                 } else if (sizeMatch && hitRank > 0) {
-                    elLastResult.textContent = _paperPrint + '✅ WIN — ' + actualNum + ' (TRAIL ' + (hitRank+1) + ')' + _hitSuffix;
+                    elLastResult.textContent = _paperPrint + '✅ WIN — ' + actualNum + ' (TRAIL ' + (hitRank+1) + ')' + _pwins + _hitSuffix;
                     elLastResult.style.color = '#10B981';
                     elLastResult.style.fontWeight = '700';
                     elLastResult.style.textShadow = '';
                 } else if (sizeMatch) {
-                    elLastResult.textContent = _paperPrint + '🟡 SIZE ✓ — ' + actualNum + ' (' + actualSize + ')' + _hitSuffix;
+                    elLastResult.textContent = _paperPrint + '🟡 SIZE ✓ — ' + actualNum + ' (' + actualSize + ')' + _pwins + _hitSuffix;
                     elLastResult.style.color = '#F59E0B';
                     elLastResult.style.fontWeight = '600';
                     elLastResult.style.textShadow = '';
                 } else {
-                    elLastResult.textContent = _paperPrint + '❌ MISS — ' + actualNum + ' (' + actualSize + ')' + _hitSuffix;
+                    elLastResult.textContent = _paperPrint + '❌ MISS — ' + actualNum + ' (' + actualSize + ')' + _pwins + _hitSuffix;
                     elLastResult.style.color = '#EF4444';
                     elLastResult.style.fontWeight = '600';
                     elLastResult.style.textShadow = '';
