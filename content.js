@@ -1782,6 +1782,9 @@
     var _hudLockBuf = [], _hudLastSize = null, _hudAccWins = [];
     var _hudHitLog  = []; // rolling hit/miss log for real accuracy calibration (max 30)
     var _hudEvalLog = []; // settled WIN/LOSE records from background (predictedNumber, actualNumber, isWin)
+    var _hudPaperGate = { unlocked: false, level: 'PAPER', reason: 'Calibrating…' };
+    var _hudPaperAccuracy = { w5: null, w10: null, w20: null, sample: 0 };
+    var _hudServerHealth = { ok: false, latencyMs: null };
     var _hudLastRemainingSeconds = 999;
     var _hudLastBrainPred = null;
     var _hudLastSettledPeriod = null;
@@ -2239,6 +2242,10 @@
         if (Array.isArray(evalLog) && evalLog.length > 0) {
             _hudEvalLog = evalLog.slice(0, 30);
         }
+        // Absorb paper gate state
+        if (liveState && liveState.liveGate) _hudPaperGate = liveState.liveGate;
+        if (liveState && liveState.paperAccuracy) _hudPaperAccuracy = liveState.paperAccuracy;
+        if (liveState && liveState.serverHealth) _hudServerHealth = liveState.serverHealth;
 
         // ── Trigger server API fetch (async, 8s throttle) ──
         var _activeDur = typeof activeDuration !== 'undefined' ? activeDuration : '30s';
@@ -2325,6 +2332,34 @@
             : (_apiStatus === 'loading' ? '📡 Connecting to Server...'
             :                            '🧠 LOCAL AI');
 
+        // ── Paper-First Level Badge ───────────────────────────────────────────
+        (function _renderPaperGate() {
+            var gate  = _hudPaperGate, acc = _hudPaperAccuracy;
+            var srvOk = _hudServerHealth.ok, latMs = _hudServerHealth.latencyMs;
+            var LCFG = {
+                PAPER:   { icon:'📋', color:'#94A3B8', bg:'rgba(148,163,184,0.12)', border:'rgba(148,163,184,0.3)' },
+                TESTING: { icon:'🔬', color:'#F59E0B', bg:'rgba(245,158,11,0.12)',  border:'rgba(245,158,11,0.3)' },
+                LIVE:    { icon:'🟢', color:'#10B981', bg:'rgba(16,185,129,0.12)',  border:'rgba(16,185,129,0.3)' },
+                SURE:    { icon:'⭐', color:'#818CF8', bg:'rgba(129,140,248,0.15)', border:'rgba(129,140,248,0.4)' },
+                LOCKED:  { icon:'🔒', color:'#F59E0B', bg:'rgba(245,158,11,0.18)', border:'rgba(245,158,11,0.5)' }
+            };
+            var lvl = gate.level || 'PAPER';
+            var cfg = LCFG[lvl] || LCFG.PAPER;
+            var accText = acc.w20 !== null ? acc.w20+'% (20r)' : acc.w10 !== null ? acc.w10+'% (10r)' : acc.w5 !== null ? acc.w5+'% (5r)' : 'No data';
+            var srvText = srvOk ? ('🌐 '+(latMs ? latMs+'ms' : 'OK')) : '🔴 Offline';
+            var el = document.getElementById('hudPaperStatus');
+            if (!el) {
+                el = document.createElement('div');
+                el.id = 'hudPaperStatus';
+                el.style.cssText = 'display:flex;align-items:center;justify-content:space-between;font-size:9px;font-weight:700;letter-spacing:0.04em;padding:3px 8px;margin:2px 0;border-radius:4px;transition:all 0.3s';
+                var footEl2 = document.getElementById('hudStrategyFootnote');
+                if (footEl2 && footEl2.parentNode) footEl2.parentNode.insertBefore(el, footEl2);
+            }
+            el.style.borderColor = cfg.border; el.style.background = cfg.bg; el.style.color = cfg.color;
+            el.style.border = '1px solid '+cfg.border;
+            el.innerHTML = '<span>'+cfg.icon+' '+lvl+' MODE — '+accText+'</span><span>'+srvText+'</span>';
+        })();
+
         // ── Smart Money Signal Strength ──
         var consensusCount = det.consensusCount || 0;
         var currentRemaining = typeof _hudLastRemainingSeconds !== 'undefined' ? _hudLastRemainingSeconds : 999;
@@ -2402,7 +2437,8 @@
         // Footnote: source label computed above in merge block
         var convMode = (cands[0] && cands[0].fromServer) ? '🌐 SERVER' : (cands[0] && cands[0].converging ? '🎯 CONVERGE' : '⚡ PRECISION');
         var elFoot = document.getElementById('hudStrategyFootnote');
-        if (elFoot) elFoot.textContent = _srvLabel + '  ·  ' + convMode + '  ·  ' + badge + '  ·  ' + det.name + '  ·  ' + combinedConf + '%';
+        var _pgLevel = _hudPaperGate.level || 'PAPER';
+        if (elFoot) elFoot.textContent = '['+_pgLevel+'] ' + _srvLabel + '  ·  ' + convMode + '  ·  ' + badge + '  ·  ' + det.name + '  ·  ' + combinedConf + '%';
 
         // ── Top-3 Ranked balls: SURE SHOT #1 / TRAIL #2 / TRAIL #3 ──
         var ballIds  = ['hudBall1','hudBall2','hudBall3'];
@@ -2471,23 +2507,27 @@
                 var _hitRate  = _hudHitLog.length > 0 ? Math.round(_hitCount / _hudHitLog.length * 100) : 0;
                 var _hitSuffix = _hudHitLog.length >= 5 ? '  [' + _hitCount + '/' + _hudHitLog.length + ' = ' + _hitRate + '%]' : '';
 
+                // ── Paper-First result print ──
+                // Show paper journal outcome before next prediction starts
+                var _pgLvl = _hudPaperGate.level || 'PAPER';
+                var _paperPrint = '['+_pgLvl+'] PAPER PRINT: ';
                 if (sizeMatch && hitRank === 0) {
-                    elLastResult.textContent = '🎰 JACKPOT — ' + actualNum + ' (' + actualSize + ')' + _hitSuffix;
+                    elLastResult.textContent = _paperPrint + '🎰 JACKPOT — ' + actualNum + ' (' + actualSize + ')' + _hitSuffix;
                     elLastResult.style.color = '#F59E0B';
                     elLastResult.style.fontWeight = '900';
                     elLastResult.style.textShadow = '0 0 8px rgba(245,158,11,0.8)';
                 } else if (sizeMatch && hitRank > 0) {
-                    elLastResult.textContent = '✅ WIN — ' + actualNum + ' (TRAIL ' + (hitRank+1) + ')' + _hitSuffix;
+                    elLastResult.textContent = _paperPrint + '✅ WIN — ' + actualNum + ' (TRAIL ' + (hitRank+1) + ')' + _hitSuffix;
                     elLastResult.style.color = '#10B981';
                     elLastResult.style.fontWeight = '700';
                     elLastResult.style.textShadow = '';
                 } else if (sizeMatch) {
-                    elLastResult.textContent = '🟡 SIZE ✓ — ' + actualNum + ' (' + actualSize + ')' + _hitSuffix;
+                    elLastResult.textContent = _paperPrint + '🟡 SIZE ✓ — ' + actualNum + ' (' + actualSize + ')' + _hitSuffix;
                     elLastResult.style.color = '#F59E0B';
                     elLastResult.style.fontWeight = '600';
                     elLastResult.style.textShadow = '';
                 } else {
-                    elLastResult.textContent = '❌ MISS — ' + actualNum + ' (' + actualSize + ')' + _hitSuffix;
+                    elLastResult.textContent = _paperPrint + '❌ MISS — ' + actualNum + ' (' + actualSize + ')' + _hitSuffix;
                     elLastResult.style.color = '#EF4444';
                     elLastResult.style.fontWeight = '600';
                     elLastResult.style.textShadow = '';

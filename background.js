@@ -57,6 +57,15 @@ let state = {
     '5m': 0
   },
   'evaluationLog': [],
+  // ── Paper-First Pipeline ───────────────────────────────────────────────────
+  // paperJournal: each settled round logs a paper "trade" with outcomes.
+  // paperAccuracy: rolling accuracy windows (5 / 10 / 20 rounds).
+  // liveGate: { unlocked, level, reason } — nothing shown as LIVE until ≥65%.
+  // serverHealth: { ok, latencyMs, checkedAt } — base-URL reachability state.
+  'paperJournal': [],       // last 50 paper entries
+  'paperAccuracy': { 'w5': 0, 'w10': 0, 'w20': 0, 'sample': 0 },
+  'liveGate': { 'unlocked': false, 'level': 'PAPER', 'reason': 'Calibrating…' },
+  'serverHealth': { 'ok': false, 'latencyMs': null, 'checkedAt': null },
   'stats':
   {
     'totalRounds': 0,
@@ -106,7 +115,7 @@ async function init()
   try
   {
     const savedData = await chrome.storage.local.get(['activeDuration', 'activeStrategy', 'histories', 'stats',
-      'floatingHudVisible'
+      'floatingHudVisible', 'evaluationLog', 'paperJournal', 'paperAccuracy', 'liveGate'
     ]);
     savedData.activeDuration && DURATIONS[savedData.activeDuration] && (state.activeDuration = savedData
         .activeDuration), savedData.activeStrategy && (state.activeStrategy = savedData.activeStrategy), savedData
@@ -117,9 +126,14 @@ async function init()
         ...state.stats,
         ...savedData.stats
       }), savedData.floatingHudVisible !== undefined && (state.floatingHudVisible = savedData.floatingHudVisible),
+      savedData.evaluationLog && Array.isArray(savedData.evaluationLog) && (state.evaluationLog = savedData.evaluationLog),
+      savedData.paperJournal && Array.isArray(savedData.paperJournal) && (state.paperJournal = savedData.paperJournal),
+      savedData.paperAccuracy && (state.paperAccuracy = savedData.paperAccuracy),
+      savedData.liveGate && (state.liveGate = savedData.liveGate),
+      state.paperJournal.length > 0 && _recomputePaperGate(),
       console.log('[WinGo Background] Pure Screen-Only Config loaded: Duration='.concat(state.activeDuration,
           ', Strategy=')
-        .concat(state.activeStrategy)), initServerSession(), ensureLiveRoundSync(), chrome.alarms.create('wingo_poll_alarm',
+        .concat(state.activeStrategy)), initServerSession(), checkServerHealth(), ensureLiveRoundSync(), chrome.alarms.create('wingo_poll_alarm',
       {
         'periodInMinutes': 0.1
       });
@@ -286,9 +300,71 @@ function evaluateSettledPrediction(record, duration3)
   };
   state.evaluationLog.unshift(obj);
   if (state.evaluationLog.length > 100) state.evaluationLog.pop();
+
+  // ── Paper-First: journal this settled round and recompute accuracy gate ──
+  const paperEntry = {
+    period: record.period, duration: duration3,
+    paperSize: state.currentPrediction.size, actualSize: record.size,
+    paperNum: state.currentPrediction.number, actualNum: record.number,
+    win: isWin, ts: Date.now()
+  };
+  state.paperJournal.unshift(paperEntry);
+  if (state.paperJournal.length > 50) state.paperJournal.pop();
+  _recomputePaperGate();
+
   console.log('[WinGo Background] 📊 Period '.concat(record.period, ' Evaluated: ')
-    .concat(isWin ? '✅ WIN' : '❌ LOSE', ' | Streak: ')
+    .concat(isWin ? '✅ WIN' : '❌ LOSE', ' | PaperGate: ')
+    .concat(state.liveGate.level, ' | Streak: ')
     .concat(state.stats.currentStreak));
+}
+
+function _recomputePaperGate() {
+  const j = state.paperJournal;
+  const wins = (arr) => arr.filter(e => e.win).length;
+  const w5  = j.length >= 5  ? wins(j.slice(0,5))  / 5  : null;
+  const w10 = j.length >= 10 ? wins(j.slice(0,10)) / 10 : null;
+  const w20 = j.length >= 20 ? wins(j.slice(0,20)) / 20 : null;
+  state.paperAccuracy = {
+    w5:  w5  !== null ? Math.round(w5*100)  : null,
+    w10: w10 !== null ? Math.round(w10*100) : null,
+    w20: w20 !== null ? Math.round(w20*100) : null,
+    sample: j.length
+  };
+  // Best available window (longest first for stability)
+  const best = w20 !== null ? w20 : (w10 !== null ? w10 : (w5 !== null ? w5 : null));
+  if (best === null) {
+    state.liveGate = { unlocked: false, level: 'PAPER', reason: 'Calibrating — need 5 rounds' };
+  } else if (best < 0.40) {
+    state.liveGate = { unlocked: false, level: 'PAPER', reason: `${Math.round(best*100)}% — below threshold` };
+  } else if (best < 0.55) {
+    state.liveGate = { unlocked: false, level: 'TESTING', reason: `${Math.round(best*100)}% — building confidence` };
+  } else if (best < 0.65) {
+    state.liveGate = { unlocked: true,  level: 'LIVE',    reason: `${Math.round(best*100)}% — live unlocked` };
+  } else if (best < 0.80) {
+    state.liveGate = { unlocked: true,  level: 'SURE',    reason: `${Math.round(best*100)}% — high confidence` };
+  } else {
+    state.liveGate = { unlocked: true,  level: 'LOCKED',  reason: `${Math.round(best*100)}% — SURE SHOT` };
+  }
+}
+
+// Server base-URL health check (runs once at init and every 5 min)
+async function checkServerHealth() {
+  const BASE = 'https://server.wingoaibot.com';
+  const t0 = Date.now();
+  try {
+    const res = await fetch(BASE + '/api/v1/health', { method: 'GET', signal: AbortSignal.timeout(4000) });
+    state.serverHealth = { ok: res.ok || res.status < 500, latencyMs: Date.now()-t0, checkedAt: Date.now() };
+  } catch(_) {
+    // fallback: ping root
+    try {
+      await fetch(BASE, { method: 'HEAD', signal: AbortSignal.timeout(3000) });
+      state.serverHealth = { ok: true, latencyMs: Date.now()-t0, checkedAt: Date.now() };
+    } catch(__) {
+      state.serverHealth = { ok: false, latencyMs: null, checkedAt: Date.now() };
+    }
+  }
+  console.log('[WinGo Background] 🌐 Server health:', state.serverHealth.ok ? '✅ reachable' : '❌ unreachable',
+    state.serverHealth.latencyMs ? state.serverHealth.latencyMs+'ms' : '');
 }
 async function syncStateToStorage()
 {
@@ -304,6 +380,10 @@ async function syncStateToStorage()
       'histories': state.histories,
       'stats': state.stats,
       'evaluationLog': state.evaluationLog,
+      'paperJournal': state.paperJournal,
+      'paperAccuracy': state.paperAccuracy,
+      'liveGate': state.liveGate,
+      'serverHealth': state.serverHealth,
       'floatingHudVisible': state.floatingHudVisible
     });
   }
@@ -638,7 +718,11 @@ chrome.runtime.onConnect.addListener(port =>
   return false;
 }), chrome.alarms.onAlarm.addListener(port2 =>
 {
-  port2.name === 'wingo_poll_alarm' && ensureLiveRoundSync();
+  if (port2.name === 'wingo_poll_alarm') {
+    ensureLiveRoundSync();
+    // Re-check server health every ~5 min (alarm fires every 6s × 50 ≈ 5 min)
+    if (!state.serverHealth.checkedAt || Date.now() - state.serverHealth.checkedAt > 300000) checkServerHealth();
+  }
 }), setInterval(() =>
 {
   if (activeClientPorts.size === 0) return;

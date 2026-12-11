@@ -805,6 +805,17 @@
                       locked.status === 'STABLE'   ? '\u2696 STABLE'   :
                       accurate                      ? '\u2705 ACTIVE'   : '\uD83D\uDD04 FORMING';
 
+          // Paper-First gate from background state
+          var _popGate = (val && val.liveGate) ? val.liveGate : { level: 'PAPER', reason: 'Calibrating', unlocked: false };
+          var _popAcc  = (val && val.paperAccuracy) ? val.paperAccuracy : { w5: null, w10: null, w20: null, sample: 0 };
+          var _popSrv  = (val && val.serverHealth) ? val.serverHealth : { ok: false };
+          var _pgLvl2  = _popGate.level || 'PAPER';
+          var _pgIcons = { PAPER:'\uD83D\uDCCB', TESTING:'\uD83D\uDD2C', LIVE:'\uD83D\uDFE2', SURE:'\u2B50', LOCKED:'\uD83D\uDD12' };
+          var _pgIcon2 = _pgIcons[_pgLvl2] || '\uD83D\uDCCB';
+          var _accText2 = _popAcc.w20 !== null ? _popAcc.w20+'% (20r)'
+                        : _popAcc.w10 !== null ? _popAcc.w10+'% (10r)'
+                        : _popAcc.w5  !== null ? _popAcc.w5+'% (5r)' : 'No data';
+
           return {
               patternName:      raw.name,
               patternPos:       raw.posStr,
@@ -817,7 +828,11 @@
               accurate:         accurate,
               status:           locked.status,
               consensusCount:   raw.consensusCount || 0,
-              strategyText:     srcLabel2 + '  \u00B7  ' + badge + '  \u00B7  ' + raw.name + '  \u00B7  ' + locked.conf + '%'
+              paperGate:        _popGate,
+              paperAcc:         _popAcc,
+              serverHealth:     _popSrv,
+              strategyText:     '['+_pgLvl2+'] ' + srcLabel2 + '  \u00B7  ' + badge + '  \u00B7  ' + raw.name + '  \u00B7  ' + locked.conf + '%',
+              paperStatusLine:  _pgIcon2 + ' ' + _pgLvl2 + ' MODE \u2014 ACC: ' + _accText2 + '  |  ' + (_popSrv.ok ? '\uD83C\uDF10 '+(_popSrv.latencyMs||'')+'ms' : '\uD83D\uDD34 Offline')
           };
       }
 
@@ -864,6 +879,26 @@
           var stratEl = el('txtStrategyName'), logicEl = el('txtLogicDescription');
           if (stratEl) stratEl.textContent = '\uD83E\uDDE0 Anti-Trap Engine v3.0';
           if (logicEl) logicEl.textContent = brain.strategyText;
+
+          // Paper-First status line under strategy (create if not present)
+          var pgEl = el('popupPaperStatus');
+          if (!pgEl) {
+              pgEl = document.createElement('div');
+              pgEl.id = 'popupPaperStatus';
+              pgEl.style.cssText = 'font-size:9px;font-weight:700;letter-spacing:0.04em;padding:3px 10px;margin:3px 0;border-radius:5px;text-align:center;';
+              if (logicEl && logicEl.parentNode) logicEl.parentNode.insertBefore(pgEl, logicEl.nextSibling);
+          }
+          var _gate2 = brain.paperGate || {};
+          var LCFG2 = {
+              PAPER:  { color:'#94A3B8', bg:'rgba(148,163,184,0.12)', border:'rgba(148,163,184,0.3)' },
+              TESTING:{ color:'#F59E0B', bg:'rgba(245,158,11,0.12)',  border:'rgba(245,158,11,0.3)' },
+              LIVE:   { color:'#10B981', bg:'rgba(16,185,129,0.12)',  border:'rgba(16,185,129,0.3)' },
+              SURE:   { color:'#818CF8', bg:'rgba(129,140,248,0.15)', border:'rgba(129,140,248,0.4)' },
+              LOCKED: { color:'#F59E0B', bg:'rgba(245,158,11,0.18)', border:'rgba(245,158,11,0.5)' }
+          };
+          var gc2 = LCFG2[_gate2.level || 'PAPER'] || LCFG2.PAPER;
+          pgEl.style.color = gc2.color; pgEl.style.background = gc2.bg; pgEl.style.border = '1px solid '+gc2.border;
+          pgEl.textContent = brain.paperStatusLine || (_gate2.level || 'PAPER') + ' MODE';
 
           // Override color badge from rank-1 candidate
           var c1 = brain.candidates[0];
