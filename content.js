@@ -1785,6 +1785,7 @@
     var _hudPaperGate = { unlocked: false, level: 'PAPER', reason: 'Calibrating…' };
     var _hudPaperAccuracy = { w5: null, w10: null, w20: null, sample: 0 };
     var _hudServerHealth = { ok: false, latencyMs: null };
+    var _hudVirtualStats = { virtualBalance: 1000, wins: 0, losses: 0, winRate: 0, totalRounds: 0 };
 
     // ── Paper countdown: 8-second hold before prediction reveals ─────────────
     var _paperCountdown = {
@@ -1846,10 +1847,13 @@
             if (cEl2) { cEl2.textContent = '...'; cEl2.style.color = '#475569'; }
         }
 
-        // Paper status bar
+        // Paper status bar (countdown: show computing state + balance)
         var pEl = document.getElementById('hudPaperStatus');
         if (pEl) {
-            pEl.innerHTML = '<span>📋 PAPER COMPUTING — hold '+r+'s</span><span>'+accStr+' acc</span>';
+            var cntVs  = _hudVirtualStats;
+            var cntBal = cntVs && cntVs.virtualBalance !== undefined ? Math.round(cntVs.virtualBalance) : 1000;
+            var cntWR  = cntVs && cntVs.winRate !== undefined ? cntVs.winRate : 0;
+            pEl.innerHTML = '<span>📋 PAPER ANALYSIS — '+r+'s to reveal | '+accStr+'</span><span>💰'+cntBal+' · '+cntWR+'%WR</span>';
         }
     }
 
@@ -1886,11 +1890,19 @@
         var srvLabel2 = usSrv ? '🌐 SERVER AI' : '🧠 LOCAL AI';
         if (elFoot2) elFoot2.textContent = '['+pgLvl+'] '+srvLabel2+'  ·  PAPER PRINT  ·  '+badge+'  ·  Acc:'+accStr+'  ·  '+srvT;
 
-        // Paper status bar
+        // Paper status bar (reveal: show accuracy + virtual balance)
         var pEl2 = document.getElementById('hudPaperStatus');
         if (pEl2) {
             var pgIcon = {PAPER:'📋',TESTING:'🔬',LIVE:'🟢',SURE:'⭐',LOCKED:'🔒'}[pgLvl] || '📋';
-            pEl2.innerHTML = '<span>'+pgIcon+' '+pgLvl+' — PAPER PRINT RELEASED</span><span>'+accStr+' acc · '+srvT+'</span>';
+            var revVs  = _hudVirtualStats;
+            var revBal = revVs && revVs.virtualBalance !== undefined ? Math.round(revVs.virtualBalance) : 1000;
+            var revWR  = revVs && revVs.winRate !== undefined ? revVs.winRate : 0;
+            var revAccStr = acc.w20 !== null ? acc.w20+'%'
+                          : acc.w10 !== null ? acc.w10+'%'
+                          : acc.w5  !== null ? acc.w5+'%' : '…';
+            if (acc.totalSizeWins !== undefined && acc.sample > 0)
+                revAccStr += ' (' + acc.totalSizeWins + '/' + acc.sample + ')';
+            pEl2.innerHTML = '<span>'+pgIcon+' '+pgLvl+' — '+revAccStr+' | 💰'+revBal+' · '+revWR+'%WR</span><span>'+srvT+'</span>';
         }
 
         // 3 Lucky Numbers balls
@@ -2385,6 +2397,7 @@
         if (liveState && liveState.liveGate) _hudPaperGate = liveState.liveGate;
         if (liveState && liveState.paperAccuracy) _hudPaperAccuracy = liveState.paperAccuracy;
         if (liveState && liveState.serverHealth) _hudServerHealth = liveState.serverHealth;
+        if (liveState && liveState.stats) _hudVirtualStats = liveState.stats;
 
         // ── Paper countdown: if countdown still active, just tick the display ──
         if (_paperCountdown.active) {
@@ -2511,9 +2524,16 @@
                 var footEl2 = document.getElementById('hudStrategyFootnote');
                 if (footEl2 && footEl2.parentNode) footEl2.parentNode.insertBefore(el, footEl2);
             }
+            var vs = _hudVirtualStats;
+            var vBal = vs && vs.virtualBalance !== undefined ? Math.round(vs.virtualBalance) : 1000;
+            var vWins = vs && vs.wins !== undefined ? vs.wins : 0;
+            var vLoss = vs && vs.losses !== undefined ? vs.losses : 0;
+            var vWR   = vs && vs.winRate !== undefined ? vs.winRate : 0;
+            var balSign = vBal >= 1000 ? '+' : '';
+            var vBalStr = '💰' + vBal + ' (' + vWins + 'W/' + vLoss + 'L · ' + vWR + '%)';
             el.style.borderColor = cfg.border; el.style.background = cfg.bg; el.style.color = cfg.color;
             el.style.border = '1px solid '+cfg.border;
-            el.innerHTML = '<span>'+cfg.icon+' '+lvl+' MODE — '+accText+'</span><span>'+srvText+'</span>';
+            el.innerHTML = '<span>'+cfg.icon+' '+lvl+' — '+accText+'</span><span>'+vBalStr+' · '+srvText+'</span>';
         })();
 
         // ── Smart Money Signal Strength ──
@@ -2544,9 +2564,9 @@
         }
 
         // ── SIZE GATE ────────────────────────────────────────────────────────
-        // Server prediction bypasses local gate — server AI has its own confidence.
-        // Local-only gate raised to 90% for stricter signal quality.
-        var localGate = 90;
+        // Show prediction when paper gate has unlocked (LIVE+) or when conf ≥ 58%.
+        // Multi-signal AI returns 58-96% — always pass through for paper analysis.
+        var localGate = 58;
         if (!usingServer && locked.conf < localGate) {
             var elFH2 = document.getElementById('hudForecastSize');
             if (elFH2) { elFH2.textContent = 'WAIT'; elFH2.className = 'hud-forecast-size hud-size-pending'; }

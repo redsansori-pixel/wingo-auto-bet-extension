@@ -435,67 +435,120 @@
 
     function getAutonomousSmartAiFallback(p16, p24, p3)
     {
-      const validHistory = getValidHistory(p24);
-      let str4 = 'BIG',
-        num6 = 75,
-        num7 = 7,
-        strategyName2 = 'Autonomous AI Momentum';
-      if (validHistory.length > 0)
-      {
-        const recentSize = validHistory[0].size;
-        let num = 1;
-        for (let num2 = 1; num2 < validHistory.length; num2++)
-        {
-          if (validHistory[num2].size === recentSize) num++;
-          else break;
+      const h = getValidHistory(p24);
+      // ── MULTI-SIGNAL SIZE ENSEMBLE (5 independent signals → weighted vote) ──
+      const votes = { BIG: 0, SMALL: 0 };
+      let sigLabel = '';
+
+      if (h.length >= 3) {
+        const h20 = h.slice(0, Math.min(20, h.length));
+        const h10 = h.slice(0, Math.min(10, h.length));
+        const h5  = h.slice(0, Math.min(5,  h.length));
+        const big20 = h20.filter(r => r.size === 'BIG').length;
+        const big10 = h10.filter(r => r.size === 'BIG').length;
+        const big5  = h5.filter(r => r.size === 'BIG').length;
+
+        // S1: Long-window frequency balance (mean-reversion)
+        if (big20 > h20.length * 0.65) { votes.SMALL += 3; sigLabel += 'MR↓ '; }
+        else if (big20 < h20.length * 0.35) { votes.BIG += 3; sigLabel += 'MR↑ '; }
+
+        // S2: Short-window momentum (last 5 form a bias)
+        if (big5 >= 4) { votes.BIG += 2; sigLabel += 'M↑ '; }
+        else if (big5 <= 1) { votes.SMALL += 2; sigLabel += 'M↓ '; }
+        else { h[0].size === 'BIG' ? (votes.BIG += 1) : (votes.SMALL += 1); }
+
+        // S3: Streak detection
+        let streak = 1;
+        for (let si = 1; si < h.length && h[si].size === h[0].size; si++) streak++;
+        if (streak >= 6) {
+          h[0].size === 'BIG' ? (votes.SMALL += 5) : (votes.BIG += 5);
+          sigLabel += 'REV' + streak + ' ';
+        } else if (streak >= 4) {
+          h[0].size === 'BIG' ? (votes.SMALL += 3) : (votes.BIG += 3);
+          sigLabel += 'REV' + streak + ' ';
+        } else if (streak >= 2) {
+          h[0].size === 'BIG' ? (votes.BIG += 2) : (votes.SMALL += 2);
+          sigLabel += 'RIDE' + streak + ' ';
         }
-        let num3 = 0;
-        for (let num4 = 0; num4 < validHistory.length - 1; num4++)
-        {
-          if (validHistory[num4].size !== validHistory[num4 + 1].size) num3++;
-          else break;
+
+        // S4: Alternation / zigzag pattern
+        let altLen = 0;
+        for (let ai = 0; ai < h.length - 1 && h[ai].size !== h[ai + 1].size; ai++) altLen++;
+        if (altLen >= 4) {
+          h[0].size === 'BIG' ? (votes.SMALL += 4) : (votes.BIG += 4);
+          sigLabel += 'ZIG' + altLen + ' ';
+        } else if (altLen >= 2) {
+          h[0].size === 'BIG' ? (votes.SMALL += 2) : (votes.BIG += 2);
+          sigLabel += 'ALT ';
         }
-        if (num >= 2) str4 = recentSize, strategyName2 = 'Autonomous 🛡️ Dragon Ride ['.concat(num, 'x ')
-          .concat(recentSize, ']'), num6 = Math.min(94, 78 + (num - 2) * 5);
-        else
-        {
-          if (validHistory.length >= 3 && validHistory[1].size === validHistory[2].size && validHistory[0].size !==
-            validHistory[1].size) str4 = recentSize, strategyName2 = 'Autonomous 🤝 2-2 Pair Formation ['.concat(
-              validHistory[1].size, 'x2 cut by ')
-            .concat(recentSize, ' -> Complete Pair]'), num6 = 88;
-          else
-          {
-            if (num3 >= 2) str4 = recentSize === 'BIG' ? 'SMALL' : 'BIG', strategyName2 = 'Autonomous ⚡ '.concat(num3 +
-                1, 'x Zigzag Wave [Flip to ')
-              .concat(str4, ']'), num6 = Math.min(92, 76 + (num3 - 2) * 5);
-            else validHistory.length >= 4 && validHistory[2].size === validHistory[3].size && validHistory[0].size ===
-              validHistory[1].size && validHistory[0].size !== validHistory[2].size ? (str4 = recentSize === 'BIG' ?
-                'SMALL' : 'BIG', strategyName2 =
-                'Autonomous 🔄 2-2 Mirror Wave Flip [Completed -> Start Next Pair with '.concat(str4, ']'), num6 = 85) :
-              (str4 = recentSize, strategyName2 = 'Autonomous Trend Follow', num6 = 74);
+
+        // S5: 2-2-2 block pattern detection
+        if (h.length >= 6) {
+          const b = h.slice(0, 6).map(r => r.size);
+          if (b[0] === b[1] && b[2] === b[3] && b[0] !== b[2]) {
+            b[0] === 'BIG' ? (votes.BIG += 2) : (votes.SMALL += 2);
+            sigLabel += '22P ';
+          } else if (b[0] === b[1] && b[2] === b[3] && b[4] === b[5] && b[0] === b[4] && b[0] !== b[2]) {
+            b[2] === 'BIG' ? (votes.BIG += 3) : (votes.SMALL += 3);
+            sigLabel += '222F ';
           }
         }
+
+        // S6: mid-window (10) mini-momentum
+        if (big10 >= 8) { votes.BIG += 2; sigLabel += 'hot10↑ '; }
+        else if (big10 <= 2) { votes.SMALL += 2; sigLabel += 'hot10↓ '; }
+      } else {
+        votes.BIG += 1; // default on no history
       }
-      p3 >= 2 && validHistory.length > 0 && (num6 = Math.min(95, num6 + 8));
-      str4 === 'BIG' ? num7 = Math.random() > 0.5 ? 7 : 8 : num7 = Math.random() > 0.5 ? 2 : 3;
-      const colorResult = deriveColorFromNumber(num7),
-        top3Numbers = str4 === 'BIG' ? [num7, 6, 9] : [num7, 1, 4];
+
+      // Loss streak bias: after 2+ losses, trust flip
+      if (p3 >= 2) {
+        const opp = h.length > 0 && h[0].size === 'BIG' ? 'SMALL' : 'BIG';
+        opp === 'BIG' ? (votes.BIG += 2) : (votes.SMALL += 2);
+        sigLabel += 'LSB ';
+      }
+
+      const predictedSize = votes.BIG >= votes.SMALL ? 'BIG' : 'SMALL';
+      const totalV = votes.BIG + votes.SMALL || 1;
+      const winV   = Math.max(votes.BIG, votes.SMALL);
+      const consensus = winV / totalV; // 0.5..1
+      const baseConf = Math.round(58 + (consensus - 0.5) * 64); // 58-90
+
+      // ── NUMBER PREDICTION: overdue analysis on the correct size pool ──
+      const numberPool = predictedSize === 'BIG' ? [5, 6, 7, 8, 9] : [0, 1, 2, 3, 4];
+      const last30 = h.slice(0, Math.min(30, h.length));
+      const lastSeen = {};
+      for (let n = 0; n <= 9; n++) lastSeen[n] = 999; // default: very overdue
+      for (let k = 0; k < last30.length; k++) {
+        const rn = last30[k].number;
+        if (rn !== undefined && rn !== -1 && lastSeen[rn] === 999) lastSeen[rn] = k;
+      }
+      // Sort pool by most-overdue first
+      const sortedPool = numberPool.slice().sort((a, b) => lastSeen[b] - lastSeen[a]);
+      const bestNum = sortedPool[0];
+      // top3 = overdue order, fill to 3
+      const top3 = sortedPool.slice(0, 3);
+      while (top3.length < 3) top3.push(numberPool[(top3.length) % numberPool.length]);
+
+      const colorResult = deriveColorFromNumber(bestNum);
+      const finalConf   = Math.min(96, baseConf + (p3 >= 2 ? 6 : 0));
+      const strategy    = 'Multi-Signal AI v4.0 [B:' + votes.BIG + ' S:' + votes.SMALL + '] — ' + (sigLabel.trim() || 'Balanced');
+
       return {
         'period': p16,
-        'size': str4,
-        'number': num7,
+        'size': predictedSize,
+        'number': bestNum,
         'allNumbers': [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
-        'top3Numbers': top3Numbers,
+        'top3Numbers': top3,
         'color': colorResult.color,
         'colorFormatted': colorResult.colorFormatted,
         'ballClass': colorResult.ballClass,
-        'confidence': num6,
-        'strategyName': 'Smart AI Adaptive Brain v2.0 (Autonomous)',
-        'logicType': strategyName2,
+        'confidence': finalConf,
+        'strategyName': 'Smart AI Multi-Signal Brain v4.0',
+        'logicType': strategy,
         'level': (p3 || 0) + 1,
         'isLocked': false,
-        'timestamp': new Date()
-          .toISOString()
+        'timestamp': new Date().toISOString()
       };
     }
     if (typeof window !== 'undefined') window.getAutonomousSmartAiFallback = getAutonomousSmartAiFallback;

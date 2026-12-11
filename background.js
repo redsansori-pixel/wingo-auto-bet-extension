@@ -305,11 +305,15 @@ function evaluateSettledPrediction(record, duration3)
   // sizeWin = primary accuracy metric (BIG/SMALL correct) — drives the gate.
   // numberWin = bonus metric (exact digit hit).
   const sizeWin = (state.currentPrediction.size === record.size);
+  const colorWin = state.currentPrediction.color
+    ? (record.color || '').toLowerCase().includes((state.currentPrediction.color || '').toLowerCase())
+    : false;
   const paperEntry = {
     period: record.period, duration: duration3,
     paperSize: state.currentPrediction.size, actualSize: record.size,
     paperNum: state.currentPrediction.number, actualNum: record.number,
-    sizeWin: sizeWin, win: isWin, ts: Date.now()
+    paperColor: state.currentPrediction.color, actualColor: record.color,
+    sizeWin: sizeWin, colorWin: colorWin, win: isWin, ts: Date.now()
   };
   state.paperJournal.unshift(paperEntry);
   if (state.paperJournal.length > 50) state.paperJournal.pop();
@@ -369,16 +373,16 @@ function _recomputePaperGate() {
 
   if (best === null) {
     state.liveGate = { unlocked: false, level: 'PAPER',   reason: 'Calibrating — need 5 rounds', pct: null };
-  } else if (best < 0.45) {
-    state.liveGate = { unlocked: false, level: 'PAPER',   reason: pct + '% size acc — below threshold', pct };
-  } else if (best < 0.58) {
+  } else if (best < 0.40) {
+    state.liveGate = { unlocked: false, level: 'PAPER',   reason: pct + '% size acc — below threshold (need 40%)', pct };
+  } else if (best < 0.50) {
     state.liveGate = { unlocked: false, level: 'TESTING', reason: pct + '% size acc — building confidence', pct };
-  } else if (best < 0.68) {
-    state.liveGate = { unlocked: true,  level: 'LIVE',    reason: pct + '% size acc — live unlocked', pct };
-  } else if (best < 0.80) {
+  } else if (best < 0.62) {
+    state.liveGate = { unlocked: true,  level: 'LIVE',    reason: pct + '% size acc — gate unlocked ✅', pct };
+  } else if (best < 0.75) {
     state.liveGate = { unlocked: true,  level: 'SURE',    reason: pct + '% size acc — high confidence', pct };
   } else {
-    state.liveGate = { unlocked: true,  level: 'LOCKED',  reason: pct + '% size acc — SURE SHOT', pct };
+    state.liveGate = { unlocked: true,  level: 'LOCKED',  reason: pct + '% size acc — SURE SHOT 🔒', pct };
   }
 }
 
