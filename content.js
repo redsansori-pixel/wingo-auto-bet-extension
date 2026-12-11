@@ -1018,9 +1018,97 @@
     let safeModePaperWins = 0;
     let safeModeLastTestedPeriod = null;
     // Pattern-lock: auto-bet only fires when prediction confidence >= threshold
-    const PATTERN_LOCK_MIN_CONFIDENCE = 75; // %
-    let patternLockConsecutiveHigh = 0; // consecutive rounds with high confidence
-    const PATTERN_LOCK_ROUNDS_REQUIRED = 1; // 1 high-confidence round unlocks
+    const PATTERN_LOCK_MIN_CONFIDENCE = 70; // % — multi-signal AI ranges 58-96%
+    let patternLockConsecutiveHigh = 0;
+    const PATTERN_LOCK_ROUNDS_REQUIRED = 1;
+
+    // ── PAPER-FIRST AUTO-BET ENGINE ──────────────────────────────────────────
+    // Phase 1 (PAPER): run 3 signal variations, track shadow accuracy.
+    // Phase 2 (REAL):  fire only when paper acc >= gate AND >= 2/3 agree.
+    // On real loss streak >= 3: enter paper-reload — paper wins needed before resuming.
+    const AB_PAPER_WINDOW    = 10;  // rolling accuracy window
+    const AB_PAPER_MIN_ACC   = 55;  // % gate to allow real bets
+    const AB_CONSENSUS_MIN   = 2;   // out of 3 variations must agree
+    const AB_RELOAD_WINS_REQ = 3;   // paper wins needed after a 3+ real loss streak
+
+    const _autoBetPaperJournal = []; // [{period, predictedSize, actualSize, hit, ts}]
+    let _autoBetPaperGateOpen       = false;
+    let _autoBetPaperGateCheckedAt  = '';
+    let _autoBetPaperHits           = 0;   // consecutive paper hits
+    let _autoBetRealLossStreak      = 0;
+    let _autoBetPaperReloadMode     = false; // true while reloading after loss streak
+    let _autoBetPaperReloadWins     = 0;
+
+    function _abPaperAccuracy(w) {
+        const slice = _autoBetPaperJournal.slice(-(w || AB_PAPER_WINDOW));
+        if (!slice.length) return 50;
+        return Math.round((slice.filter(e => e.hit).length / slice.length) * 100);
+    }
+
+    function _recordAutoBetPaperResult(period, predictedSize, actualSize) {
+        const p = String(period).replace(/\D/g, '');
+        if (!p || !predictedSize || !actualSize) return;
+        if (_autoBetPaperJournal.some(e => e.period === p)) return;
+        const hit = predictedSize === actualSize;
+        _autoBetPaperJournal.push({ period: p, predictedSize, actualSize, hit, ts: Date.now() });
+        if (_autoBetPaperJournal.length > 60) _autoBetPaperJournal.shift();
+        const acc = _abPaperAccuracy(AB_PAPER_WINDOW);
+        _autoBetPaperGateOpen = acc >= AB_PAPER_MIN_ACC;
+        if (hit) {
+            _autoBetPaperHits++;
+            if (_autoBetPaperReloadMode) {
+                _autoBetPaperReloadWins++;
+                if (_autoBetPaperReloadWins >= AB_RELOAD_WINS_REQ) {
+                    _autoBetPaperReloadMode = false;
+                    _autoBetPaperReloadWins = 0;
+                    updateAutoBetLog('🟢 Paper reload complete (' + AB_RELOAD_WINS_REQ + ' wins) — real betting resumes!', '#10B981');
+                }
+            }
+        } else {
+            _autoBetPaperHits = 0;
+        }
+        console.log('[AB Paper] ' + p + ' → ' + (hit ? '✅' : '❌') + ' | acc=' + acc + '% | gate=' + (_autoBetPaperGateOpen ? 'OPEN' : 'CLOSED') + ' | reload=' + _autoBetPaperReloadMode);
+    }
+
+    async function _runPaperVariations(cleanPeriod, history) {
+        const variations = [];
+        // V1: Local Multi-Signal AI
+        try {
+            if (typeof WingoEngine !== 'undefined' && WingoEngine.generatePrediction) {
+                const p1 = await WingoEngine.generatePrediction(cleanPeriod, history, 'SMART_AI', 0, {});
+                if (p1 && (p1.size === 'BIG' || p1.size === 'SMALL'))
+                    variations.push({ size: p1.size, conf: Number(p1.confidence) || 70, source: 'LOCAL' });
+            }
+        } catch(e) {}
+        // V2: Server prediction via background
+        try {
+            const sp = await new Promise((res) => {
+                const t = setTimeout(() => res(null), 4500);
+                chrome.runtime.sendMessage({
+                    action: 'API_PREDICT',
+                    payload: { period: cleanPeriod, history: history.slice(0, 50), gameType: 'wingo', duration: getActiveDuration() }
+                }, (r) => { clearTimeout(t); res((r && r.success && r.prediction) ? r.prediction : null); });
+            });
+            if (sp && (sp.size === 'BIG' || sp.size === 'SMALL'))
+                variations.push({ size: sp.size, conf: Number(sp.confidence) || 75, source: 'SERVER' });
+        } catch(e) {}
+        // V3: 5-round momentum-reversal signal
+        try {
+            const h5 = (history || []).slice(0, 5).filter(r => r.size === 'BIG' || r.size === 'SMALL');
+            if (h5.length >= 3) {
+                const bigC = h5.filter(r => r.size === 'BIG').length;
+                const v3 = bigC >= 4 ? 'SMALL' : bigC <= 1 ? 'BIG' : (variations[0] ? variations[0].size : 'BIG');
+                variations.push({ size: v3, conf: 65, source: 'MOMENTUM' });
+            }
+        } catch(e) {}
+        // Weighted majority vote
+        const tally = { BIG: 0, SMALL: 0 };
+        for (const v of variations) tally[v.size] += v.conf;
+        const winner = tally.BIG >= tally.SMALL ? 'BIG' : 'SMALL';
+        const agreeing = variations.filter(v => v.size === winner).length;
+        const avgConf = variations.length ? Math.round(variations.reduce((s, v) => s + v.conf, 0) / variations.length) : 0;
+        return { variations, consensus: winner, agreeing, totalVotes: variations.length, avgConf };
+    }
 
     // Dedicated Paper Prediction Tracking Map (cleanPeriod => { size, confidence, numbers, timestamp })
     const paperPredictionsHistory = new Map();
@@ -1515,39 +1603,51 @@
             isAutoBetSafeMode = false;
             safeModePaperWins = 0;
             safeModeLastTestedPeriod = null;
+            _autoBetRealLossStreak = 0;
+            _autoBetPaperReloadMode = false;
+            _autoBetPaperReloadWins = 0;
             autoBetStake = calculateStrict7LevelBaseStake();
             saveAutoBetLevelState();
             updateAutoBetUI();
-            console.log(`[WinGo AutoBet] 🎉 WIN on Period ${betPeriod} at Level ${currentLvl}! Resetting to Level 1. Scaled Base Stake: ₹${autoBetStake}`);
-            updateAutoBetLog(`🎉 Period ${betPeriod.slice(-5)} WON at LVL ${currentLvl}! Reset to LVL 1 (Base ₹${autoBetStake})`, '#10B981');
+            const curAcc = _abPaperAccuracy(AB_PAPER_WINDOW);
+            console.log(`[WinGo AutoBet] 🎉 WIN on Period ${betPeriod} at Level ${currentLvl}! Resetting to Level 1.`);
+            updateAutoBetLog(`🎉 ${betPeriod.slice(-5)} WON at LVL ${currentLvl}! → LVL 1 | Paper acc=${curAcc}%`, '#10B981');
         } else {
+            _autoBetRealLossStreak++;
             // Escalation logic:
             if (autoBetLevel < maxAutoBetLevel) {
                 autoBetLevel++;
                 const nextMult = getLevelMultiplier(autoBetLevel, autoBetMartingale);
-                
-                // 🛡️ USER RISK PROTECTION:
-                // After L3 OR L4 loss, enter Safe Mode — pause until 1 AI paper win before next level!
-                // L3 loss → safe mode before L4 bet
-                // L4 loss → safe mode before L5 bet (extra protection at high stakes)
+
                 if (currentLvl === 3 || currentLvl === 4) {
+                    // Safe mode: pause real bets until 1 paper win
                     isAutoBetSafeMode = true;
                     safeModePaperWins = 0;
                     safeModeLastTestedPeriod = null;
-                    console.log(`[WinGo AutoBet] 🛡️ LVL ${currentLvl} Lost. Safe Mode ACTIVE! Pausing real bets until 1 AI Paper Win before LVL ${autoBetLevel} (${nextMult}x).`);
-                    updateAutoBetLog(`🛡️ LVL ${currentLvl} Lost. Safe Mode: Pausing until 1 AI Win before LVL ${autoBetLevel} (${nextMult}x)`, '#38BDF8');
+                    console.log(`[WinGo AutoBet] 🛡️ LVL ${currentLvl} Lost. Safe Mode ACTIVE!`);
+                    updateAutoBetLog(`🛡️ LVL ${currentLvl} Lost → Safe Mode (1 paper win needed before LVL ${autoBetLevel})`, '#38BDF8');
                 } else {
-                    console.log(`[WinGo AutoBet] ❌ LOSS on Period ${betPeriod} at Level ${currentLvl}. Escalating to Level ${autoBetLevel} (${nextMult}x)!`);
-                    updateAutoBetLog(`❌ Period ${betPeriod.slice(-5)} Lost (LVL ${currentLvl}). Escalating to LVL ${autoBetLevel} (${nextMult}x)`, '#F59E0B');
+                    console.log(`[WinGo AutoBet] ❌ LOSS LVL ${currentLvl} → escalating to LVL ${autoBetLevel} (${nextMult}x)`);
+                    updateAutoBetLog(`❌ ${betPeriod.slice(-5)} Lost LVL ${currentLvl} → LVL ${autoBetLevel} (${nextMult}x)`, '#F59E0B');
+                }
+
+                // After 3 consecutive real losses, enter paper-reload to recover accuracy
+                if (_autoBetRealLossStreak >= 3 && !_autoBetPaperReloadMode) {
+                    _autoBetPaperReloadMode = true;
+                    _autoBetPaperReloadWins = 0;
+                    updateAutoBetLog(`🔄 ${_autoBetRealLossStreak} real losses — Paper Reload mode (need ${AB_RELOAD_WINS_REQ} paper wins to resume)`, '#818CF8');
                 }
             } else {
-                console.warn(`[WinGo AutoBet] ⚠️ Max Level ${maxAutoBetLevel} reached. Resetting to Level 1.`);
+                console.warn(`[WinGo AutoBet] ⚠️ Max Level ${maxAutoBetLevel} reached. Resetting.`);
                 autoBetLevel = 1;
                 isAutoBetSafeMode = false;
                 safeModePaperWins = 0;
                 safeModeLastTestedPeriod = null;
+                _autoBetRealLossStreak = 0;
+                _autoBetPaperReloadMode = true;  // always reload after max-level reset
+                _autoBetPaperReloadWins = 0;
                 autoBetStake = calculateStrict7LevelBaseStake();
-                updateAutoBetLog(`⚠️ Max Level ${maxAutoBetLevel} reached. Reset to LVL 1`, '#F59E0B');
+                updateAutoBetLog(`⚠️ Max Level ${maxAutoBetLevel} hit → reset to LVL 1 | Paper Reload active`, '#F59E0B');
             }
             saveAutoBetLevelState();
             updateAutoBetUI();
@@ -1572,11 +1672,16 @@
     function executeStartAutoBet() {
         isAutoBetRunning = true;
         isExecutingBet = false;
-        // User explicitly started auto-bet: ALWAYS start fresh at Level 1!
         autoBetLevel = 1;
         isAutoBetSafeMode = false;
         safeModePaperWins = 0;
-        _userOverrodeBaseStake = false; // Reset override so wallet auto-computes fresh
+        _autoBetRealLossStreak = 0;
+        _autoBetPaperReloadMode = false;
+        _autoBetPaperReloadWins = 0;
+        _autoBetPaperHits = 0;
+        // Keep paper journal across sessions for accuracy continuity
+        _autoBetPaperGateOpen = _abPaperAccuracy(AB_PAPER_WINDOW) >= AB_PAPER_MIN_ACC;
+        _userOverrodeBaseStake = false;
         autoBetStake = calculateStrict7LevelBaseStake();
         saveAutoBetLevelState();
         updateAutoBetUI();
@@ -1621,6 +1726,9 @@
         autoBetLevel = 1;
         isAutoBetSafeMode = false;
         safeModePaperWins = 0;
+        _autoBetRealLossStreak = 0;
+        _autoBetPaperReloadMode = false;
+        _autoBetPaperReloadWins = 0;
         lastPlacedAutoBet = null;
         autoBetStake = calculateStrict7LevelBaseStake();
         updateAutoBetUI();
@@ -1683,7 +1791,10 @@
 
         if (badge) {
             if (isAutoBetRunning) {
-                badge.textContent = 'RUNNING (BG)';
+                const acc = _abPaperAccuracy(AB_PAPER_WINDOW);
+                const gateStr = _autoBetPaperGateOpen ? '📊' + acc + '%✅' : '📊' + acc + '%🔒';
+                const reloadStr = _autoBetPaperReloadMode ? ' | 🔄RELOAD(' + _autoBetPaperReloadWins + '/' + AB_RELOAD_WINS_REQ + ')' : '';
+                badge.textContent = 'RUNNING ' + gateStr + reloadStr;
                 badge.className = 'hud-autobet-status active';
             } else {
                 badge.textContent = 'IDLE';
@@ -4035,38 +4146,77 @@
             const predPeriod = String(currentPrediction.period).replace(/\D/g, '');
             if (predPeriod !== cleanPeriod) return;
 
-            // 🔒 PATTERN LOCK: Block auto-bet until prediction confidence meets threshold
+            // ── 🧪 PAPER-FIRST GATE: Run 3 signal variations before firing real bet ──
+
+            // Track paper result of PREVIOUS round if we have a pending prediction
+            if (onScreenHistory && onScreenHistory[0] && currentPrediction && currentPrediction.period) {
+                const prevSettled = onScreenHistory[0];
+                const prevCP = String(prevSettled.period).replace(/\D/g, '');
+                const predCP = String(currentPrediction.period).replace(/\D/g, '');
+                if (predCP && prevCP && prevCP !== predCP && prevSettled.size) {
+                    _recordAutoBetPaperResult(predCP, currentPrediction.size, prevSettled.size);
+                }
+            }
+
+            // Run paper variations for this round (server + local + momentum)
+            updateAutoBetLog('📋 Paper check: running 3 variations...', '#94A3B8');
+            const paperResult = await _runPaperVariations(cleanPeriod, onScreenHistory);
+            const { consensus, agreeing, totalVotes, avgConf } = paperResult;
+
+            // Fuse consensus with current prediction (consensus overrides if confident)
+            if (consensus && agreeing >= AB_CONSENSUS_MIN) {
+                // All signals agree — override prediction size for this bet
+                currentPrediction = Object.assign({}, currentPrediction, {
+                    size: consensus,
+                    confidence: Math.max(Number(currentPrediction.confidence) || 0, avgConf),
+                    strategyName: 'Paper-First Fusion v1.0 (' + agreeing + '/' + totalVotes + ' agree)'
+                });
+                updateHudUI(currentPrediction);
+            }
+
+            // 🔒 PATTERN LOCK: confidence gate
             const predConf = Number(currentPrediction.confidence) || 0;
             if (currentPrediction.isLocked || predConf < PATTERN_LOCK_MIN_CONFIDENCE) {
                 patternLockConsecutiveHigh = 0;
-                updateAutoBetLog('Lock: conf ' + predConf + '% < ' + PATTERN_LOCK_MIN_CONFIDENCE + '% — holding', '#F59E0B');
-                console.log('[WinGo AutoBet] Pattern Lock: conf=' + predConf);
+                updateAutoBetLog('🔒 Lock: conf ' + predConf + '% < ' + PATTERN_LOCK_MIN_CONFIDENCE + '% — paper only', '#F59E0B');
                 return;
             }
             patternLockConsecutiveHigh = Math.min(patternLockConsecutiveHigh + 1, 10);
 
-            // 🛡️ SAFE MODE RISK-FILTER:
-            // If in Safe Mode after Level 3 loss, do NOT place real bet until:
-            // At least 1 AI paper win has occurred (bad streak broken!)
-            if (isAutoBetSafeMode && autoBetLevel >= 4) {
-                const canResume = (safeModePaperWins >= 1);
-
-                if (!canResume) {
-                    const mult = getLevelMultiplier(autoBetLevel, autoBetMartingale);
-                    updateAutoBetLog(`🛡️ Safe Mode: Skipped Period ...${cleanPeriod.slice(-5)} (Waiting for 1 AI Win). AI paper mode active...`, '#38BDF8');
-                    console.log(`[WinGo AutoBet] 🛡️ Safe Mode: Real bet held back on Period ${cleanPeriod} (Paper Wins: ${safeModePaperWins}/1).`);
-                    return; // ⛔ NO REAL BET PLACED!
-                } else {
-                    // Conditions satisfied! 1 confirmed paper win or high confidence
-                    isAutoBetSafeMode = false;
-                    safeModePaperWins = 0;
-                    saveAutoBetLevelState();
-                    updateAutoBetUI();
-                    const mult = getLevelMultiplier(autoBetLevel, autoBetMartingale);
-                    console.log(`[WinGo AutoBet] 🚀 Safe Mode Exited! Resuming Real Betting at Level ${autoBetLevel} (${mult}x) on Period ${cleanPeriod}!`);
-                    updateAutoBetLog(`🚀 Safe Mode Exited! Resuming at LVL ${autoBetLevel} (${mult}x) on ${currentPrediction.size}...`, '#10B981');
-                }
+            // 🗳️ CONSENSUS GATE: Need >= 2/3 variations to agree
+            if (agreeing < AB_CONSENSUS_MIN) {
+                updateAutoBetLog('⚠️ Paper: ' + agreeing + '/' + totalVotes + ' agree — signals split, skipping real bet', '#F59E0B');
+                console.log('[AB Paper] Consensus too low: ' + agreeing + '/' + totalVotes + ' → skipping period ' + cleanPeriod);
+                return; // paper-only round
             }
+
+            // 📊 PAPER ACCURACY GATE: check rolling paper accuracy
+            const curAcc = _abPaperAccuracy(AB_PAPER_WINDOW);
+            if (!_autoBetPaperGateOpen) {
+                updateAutoBetLog('📊 Paper acc ' + curAcc + '% < ' + AB_PAPER_MIN_ACC + '% — paper-only round (reloading...)', '#F59E0B');
+                return; // skip real bet, let paper keep running
+            }
+
+            // 🔄 PAPER RELOAD: after real loss streak, wait for paper recovery
+            if (_autoBetPaperReloadMode) {
+                updateAutoBetLog('🔄 Reload mode: ' + _autoBetPaperReloadWins + '/' + AB_RELOAD_WINS_REQ + ' paper wins — skipping real bet', '#38BDF8');
+                return;
+            }
+
+            // 🛡️ SAFE MODE: after Level 3+ loss, hold until 1 paper win confirmed
+            if (isAutoBetSafeMode && autoBetLevel >= 4) {
+                if (safeModePaperWins < 1) {
+                    updateAutoBetLog('🛡️ Safe mode: waiting for 1 paper win (' + safeModePaperWins + '/1)...', '#38BDF8');
+                    return;
+                }
+                isAutoBetSafeMode = false;
+                safeModePaperWins = 0;
+                saveAutoBetLevelState();
+                updateAutoBetUI();
+                updateAutoBetLog('🚀 Safe mode exited! Resuming LVL ' + autoBetLevel + ' (paper acc=' + curAcc + '%, ' + agreeing + '/' + totalVotes + ' agree)', '#10B981');
+            }
+
+            updateAutoBetLog('✅ Paper gate: ' + curAcc + '% acc | ' + agreeing + '/' + totalVotes + ' → ' + consensus + ' @ ' + avgConf + '% — FIRING real bet!', '#10B981');
 
             // ATOMIC LOCK PERIOD IMMEDIATELY BEFORE DISPATCHING EXECUTION!
             lockPeriodAsPlaced(cleanPeriod);
