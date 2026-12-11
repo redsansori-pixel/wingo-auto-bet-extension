@@ -354,63 +354,12 @@
         'size': 'PENDING', 'number': -1, 'allNumbers': [], 'top3Numbers': [],
         'color': 'PENDING', 'colorFormatted': 'Pending', 'ballClass': 'ball-muted',
         'confidence': 0, 'strategyName': 'Initializing',
-        'logicType': 'Synchronizing with prediction server...',
+        'logicType': 'Connecting to server...',
         'level': 1, 'timestamp': new Date().toISOString()
       };
-
-      // ── Cache: skip repeat call for same period+mode+streak ──
-      const cacheKey = ''.concat(p15, '_').concat(mode, '_').concat(num5);
-      if (map2.has(cacheKey)) return map2.get(cacheKey);
-
-      // ── SERVER PREDICTION (no key / fingerprint required) ──
-      const SERVER_ENDPOINT = 'https://server.wingoaibot.com/api/v1/extension/predict';
-      try {
-        const ctrl = new AbortController();
-        const tid  = setTimeout(() => ctrl.abort(), 7000);
-        const res  = await fetch(SERVER_ENDPOINT, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            period:      String(p15),
-            duration:    opts2.duration || '30s',
-            history:     getValidHistory(p23).slice(0, 30),
-            strategy:    mode,
-            loss_streak: num5
-          }),
-          signal: ctrl.signal
-        });
-        clearTimeout(tid);
-
-        const data = await res.json().catch(() => ({}));
-        // Accept response shapes: { prediction: {...} } or { data: {...} } or the object itself
-        const pred = data.prediction || data.data || (data.size ? data : null);
-        if (res.ok && pred && (pred.size === 'BIG' || pred.size === 'SMALL')) {
-          pred.timestamp   = new Date().toISOString();
-          pred.fromServer  = true;
-          pred.strategyName = pred.strategyName || 'Server AI';
-          // Ensure top3Numbers is populated
-          if (!Array.isArray(pred.top3Numbers) || pred.top3Numbers.length === 0) {
-            const pool = pred.size === 'BIG' ? [5,6,7,8,9] : [0,1,2,3,4];
-            pred.top3Numbers = pred.number !== undefined
-              ? [pred.number, pool.find(n => n !== pred.number) || pool[1], pool[2]]
-              : pool.slice(0, 3);
-          }
-          if (!pred.color || pred.color === 'PENDING') {
-            const cr = deriveColorFromNumber(pred.number !== undefined ? pred.number : (pred.size === 'BIG' ? 7 : 2));
-            pred.color = cr.color; pred.colorFormatted = cr.colorFormatted; pred.ballClass = cr.ballClass;
-          }
-          map2.set(cacheKey, pred);
-          if (map2.size > 30) map2.delete(map2.keys().next().value);
-          console.log('[WingoEngine] ✅ Server prediction:', pred.size, '#'+pred.number, pred.confidence+'%');
-          return pred;
-        }
-        // Server responded but returned unexpected shape — fall through to local AI
-        console.warn('[WingoEngine] Server response unexpected, using local AI:', JSON.stringify(data).slice(0, 120));
-      } catch (err) {
-        console.warn('[WingoEngine] Server unreachable, using local AI:', err.message);
-      }
-
-      // ── LOCAL AI FALLBACK (Multi-Signal v4.0) ──
+      // ── Engine runs as LOCAL AI — server calls go through background.js ──
+      // background.js API_PREDICT handles auth (device register + signed request)
+      // and broadcasts the result via GET_STATE / NEW_PREDICTION.
       return getAutonomousSmartAiFallback(p15, p23, num5);
     }
 
