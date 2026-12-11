@@ -363,106 +363,174 @@
       return getAutonomousSmartAiFallback(p15, p23, num5);
     }
 
-    function getAutonomousSmartAiFallback(p16, p24, p3)
-    {
+    // ── Strategy namer: maps dominant signals → human-readable strategy label ──
+    function nameStrategy(sigHits, predictedSize, streak, altLen) {
+      var keys = Object.keys(sigHits);
+      // Long-streak reversal
+      if (streak >= 5 && keys.some(function(k){ return /^REV/.test(k) && sigHits[k] >= 5; })) {
+        return 'Tiger Strike [' + streak + 'x→' + predictedSize + ']';
+      }
+      // Short-streak ride
+      if (streak >= 2 && keys.some(function(k){ return /^RIDE/.test(k); })) {
+        return 'Dragon Ride [' + streak + 'x ' + predictedSize + ']';
+      }
+      // Zigzag alternation
+      if (altLen >= 4 && keys.some(function(k){ return /^ZIG/.test(k) && sigHits[k] >= 4; })) {
+        return 'Zigzag Wave [' + altLen + 'z ' + predictedSize + ']';
+      }
+      // Local anomaly (frequency deviation spike)
+      if (sigHits['ANOM↓'] || sigHits['ANOM↑']) {
+        return 'Anomaly Break [' + predictedSize + ']';
+      }
+      // Cluster (low volatility ride)
+      if (sigHits['CLUST']) {
+        return 'Storm Cluster [' + predictedSize + ']';
+      }
+      // Macro mean-reversion
+      if (keys.some(function(k){ return k === 'MR50↓' || k === 'MR50↑' || k === 'MR20↓' || k === 'MR20↑'; })) {
+        return predictedSize === 'BIG' ? 'Iron Surge [' + predictedSize + ']' : 'Iron Wall [' + predictedSize + ']';
+      }
+      // 5-round momentum
+      if (sigHits['M5↑'] || sigHits['M5↓']) {
+        return predictedSize === 'BIG' ? 'Bull Charge [5R ' + predictedSize + ']' : 'Bear Wave [5R ' + predictedSize + ']';
+      }
+      // Loss-streak recovery
+      if (sigHits['LSB']) { return 'Phoenix Rise [' + predictedSize + ']'; }
+      return 'Balanced Field [' + predictedSize + ']';
+    }
+
+    function getAutonomousSmartAiFallback(p16, p24, p3) {
       const h = getValidHistory(p24);
-      // ── MULTI-SIGNAL SIZE ENSEMBLE (5 independent signals → weighted vote) ──
+      // ── SMART AI ADAPTIVE BRAIN v2.0 (Autonomous) ──
+      // 10 independent signals: multi-window static frequency + anomaly detection + pattern engine
       const votes = { BIG: 0, SMALL: 0 };
-      let sigLabel = '';
+      const sigHits = {};
 
       if (h.length >= 3) {
-        const h20 = h.slice(0, Math.min(20, h.length));
-        const h10 = h.slice(0, Math.min(10, h.length));
-        const h5  = h.slice(0, Math.min(5,  h.length));
-        const big20 = h20.filter(r => r.size === 'BIG').length;
-        const big10 = h10.filter(r => r.size === 'BIG').length;
-        const big5  = h5.filter(r => r.size === 'BIG').length;
-
-        // S1: Long-window frequency balance (mean-reversion)
-        if (big20 > h20.length * 0.65) { votes.SMALL += 3; sigLabel += 'MR↓ '; }
-        else if (big20 < h20.length * 0.35) { votes.BIG += 3; sigLabel += 'MR↑ '; }
-
-        // S2: Short-window momentum (last 5 form a bias)
-        if (big5 >= 4) { votes.BIG += 2; sigLabel += 'M↑ '; }
-        else if (big5 <= 1) { votes.SMALL += 2; sigLabel += 'M↓ '; }
-        else { h[0].size === 'BIG' ? (votes.BIG += 1) : (votes.SMALL += 1); }
-
-        // S3: Streak detection
-        let streak = 1;
-        for (let si = 1; si < h.length && h[si].size === h[0].size; si++) streak++;
-        if (streak >= 6) {
-          h[0].size === 'BIG' ? (votes.SMALL += 5) : (votes.BIG += 5);
-          sigLabel += 'REV' + streak + ' ';
-        } else if (streak >= 4) {
-          h[0].size === 'BIG' ? (votes.SMALL += 3) : (votes.BIG += 3);
-          sigLabel += 'REV' + streak + ' ';
-        } else if (streak >= 2) {
-          h[0].size === 'BIG' ? (votes.BIG += 2) : (votes.SMALL += 2);
-          sigLabel += 'RIDE' + streak + ' ';
+        // ── Multi-window static frequency analysis ──
+        const wSizes = [5, 10, 20, 30, 50];
+        const freq = {};
+        for (const w of wSizes) {
+          const hw = h.slice(0, Math.min(w, h.length));
+          const bigC = hw.filter(r => r.size === 'BIG').length;
+          freq[w] = { n: hw.length, big: bigC, ratio: hw.length ? bigC / hw.length : 0.5 };
         }
 
-        // S4: Alternation / zigzag pattern
-        let altLen = 0;
-        for (let ai = 0; ai < h.length - 1 && h[ai].size !== h[ai + 1].size; ai++) altLen++;
-        if (altLen >= 4) {
-          h[0].size === 'BIG' ? (votes.SMALL += 4) : (votes.BIG += 4);
-          sigLabel += 'ZIG' + altLen + ' ';
-        } else if (altLen >= 2) {
-          h[0].size === 'BIG' ? (votes.SMALL += 2) : (votes.BIG += 2);
-          sigLabel += 'ALT ';
+        // S1: 50-round macro mean-reversion (highest weight, slow-moving)
+        if (freq[50].n >= 20) {
+          if (freq[50].ratio > 0.60) { votes.SMALL += 4; sigHits['MR50↓'] = 4; }
+          else if (freq[50].ratio < 0.40) { votes.BIG += 4; sigHits['MR50↑'] = 4; }
         }
 
-        // S5: 2-2-2 block pattern detection
+        // S2: 20-round medium mean-reversion
+        if (freq[20].n >= 10) {
+          if (freq[20].ratio > 0.65) { votes.SMALL += 3; sigHits['MR20↓'] = 3; }
+          else if (freq[20].ratio < 0.35) { votes.BIG += 3; sigHits['MR20↑'] = 3; }
+        }
+
+        // S3: 10-round hot-side momentum
+        if (freq[10].n >= 5) {
+          if (freq[10].ratio >= 0.80) { votes.BIG += 2; sigHits['hot10↑'] = 2; }
+          else if (freq[10].ratio <= 0.20) { votes.SMALL += 2; sigHits['hot10↓'] = 2; }
+        }
+
+        // S4: 5-round short momentum
+        if (freq[5].n >= 3) {
+          if (freq[5].ratio >= 0.80) { votes.BIG += 3; sigHits['M5↑'] = 3; }
+          else if (freq[5].ratio <= 0.20) { votes.SMALL += 3; sigHits['M5↓'] = 3; }
+          else { h[0].size === 'BIG' ? (votes.BIG += 1) : (votes.SMALL += 1); }
+        }
+
+        // S5: Run-length streak detection
+        let streakV = 1;
+        for (let si = 1; si < h.length && h[si].size === h[0].size; si++) streakV++;
+        if (streakV >= 7) {
+          h[0].size === 'BIG' ? (votes.SMALL += 7) : (votes.BIG += 7); sigHits['REV' + streakV] = 7;
+        } else if (streakV >= 5) {
+          h[0].size === 'BIG' ? (votes.SMALL += 5) : (votes.BIG += 5); sigHits['REV' + streakV] = 5;
+        } else if (streakV >= 3) {
+          h[0].size === 'BIG' ? (votes.SMALL += 3) : (votes.BIG += 3); sigHits['REV' + streakV] = 3;
+        } else if (streakV >= 2) {
+          h[0].size === 'BIG' ? (votes.BIG += 3) : (votes.SMALL += 3); sigHits['RIDE' + streakV] = 3;
+        }
+
+        // S6: Alternation / zigzag pattern
+        let altLenV = 0;
+        for (let ai = 0; ai < h.length - 1 && h[ai].size !== h[ai + 1].size; ai++) altLenV++;
+        if (altLenV >= 6) {
+          h[0].size === 'BIG' ? (votes.SMALL += 6) : (votes.BIG += 6); sigHits['ZIG' + altLenV] = 6;
+        } else if (altLenV >= 4) {
+          h[0].size === 'BIG' ? (votes.SMALL += 4) : (votes.BIG += 4); sigHits['ZIG' + altLenV] = 4;
+        } else if (altLenV >= 2) {
+          h[0].size === 'BIG' ? (votes.SMALL += 2) : (votes.BIG += 2); sigHits['ALT'] = 2;
+        }
+
+        // S7: 2-2 / 2-2-2 block pattern
         if (h.length >= 6) {
           const b = h.slice(0, 6).map(r => r.size);
           if (b[0] === b[1] && b[2] === b[3] && b[0] !== b[2]) {
-            b[0] === 'BIG' ? (votes.BIG += 2) : (votes.SMALL += 2);
-            sigLabel += '22P ';
-          } else if (b[0] === b[1] && b[2] === b[3] && b[4] === b[5] && b[0] === b[4] && b[0] !== b[2]) {
-            b[2] === 'BIG' ? (votes.BIG += 3) : (votes.SMALL += 3);
-            sigLabel += '222F ';
+            b[0] === 'BIG' ? (votes.BIG += 2) : (votes.SMALL += 2); sigHits['22P'] = 2;
+          } else if (b[0] === b[1] && b[2] === b[3] && b[4] === b[5] && b[0] !== b[2]) {
+            b[2] === 'BIG' ? (votes.BIG += 3) : (votes.SMALL += 3); sigHits['222F'] = 3;
           }
         }
 
-        // S6: mid-window (10) mini-momentum
-        if (big10 >= 8) { votes.BIG += 2; sigLabel += 'hot10↑ '; }
-        else if (big10 <= 2) { votes.SMALL += 2; sigLabel += 'hot10↓ '; }
+        // S8: Local anomaly — frequency deviation spike (10r vs 30r)
+        if (freq[10].n >= 8 && freq[30].n >= 15) {
+          const dev = freq[10].ratio - freq[30].ratio;
+          if (dev > 0.30) { votes.SMALL += 3; sigHits['ANOM↓'] = 3; }
+          else if (dev < -0.30) { votes.BIG += 3; sigHits['ANOM↑'] = 3; }
+        }
+
+        // S9: Cluster analysis (volatility indicator)
+        if (h.length >= 10) {
+          let changes = 0;
+          for (let ci = 0; ci < 9; ci++) { if (h[ci].size !== h[ci + 1].size) changes++; }
+          if (changes <= 2) {
+            h[0].size === 'BIG' ? (votes.BIG += 3) : (votes.SMALL += 3); sigHits['CLUST'] = 3;
+          } else if (changes >= 7) {
+            h[0].size === 'BIG' ? (votes.SMALL += 2) : (votes.BIG += 2); sigHits['VOLAT'] = 2;
+          }
+        }
       } else {
-        votes.BIG += 1; // default on no history
+        votes.BIG += 1;
       }
 
-      // Loss streak bias: after 2+ losses, trust flip
+      // S10: Loss streak recovery bias
       if (p3 >= 2) {
         const opp = h.length > 0 && h[0].size === 'BIG' ? 'SMALL' : 'BIG';
-        opp === 'BIG' ? (votes.BIG += 2) : (votes.SMALL += 2);
-        sigLabel += 'LSB ';
+        opp === 'BIG' ? (votes.BIG += 2) : (votes.SMALL += 2); sigHits['LSB'] = 2;
       }
 
       const predictedSize = votes.BIG >= votes.SMALL ? 'BIG' : 'SMALL';
       const totalV = votes.BIG + votes.SMALL || 1;
       const winV   = Math.max(votes.BIG, votes.SMALL);
-      const consensus = winV / totalV; // 0.5..1
-      const baseConf = Math.round(58 + (consensus - 0.5) * 64); // 58-90
+      const consensus = winV / totalV;
+      const baseConf  = Math.round(55 + (consensus - 0.5) * 72); // 55–91
 
-      // ── NUMBER PREDICTION: overdue analysis on the correct size pool ──
+      // ── Strategy naming ──
+      let streakFinal = 1;
+      for (let si2 = 1; si2 < h.length && h[si2].size === h[0].size; si2++) streakFinal++;
+      let altFinal = 0;
+      for (let ai2 = 0; ai2 < h.length - 1 && h[ai2].size !== h[ai2 + 1].size; ai2++) altFinal++;
+      const stratLabel = nameStrategy(sigHits, predictedSize, streakFinal, altFinal);
+
+      // ── Number prediction: overdue gap analysis ──
       const numberPool = predictedSize === 'BIG' ? [5, 6, 7, 8, 9] : [0, 1, 2, 3, 4];
       const last30 = h.slice(0, Math.min(30, h.length));
       const lastSeen = {};
-      for (let n = 0; n <= 9; n++) lastSeen[n] = 999; // default: very overdue
+      for (let n = 0; n <= 9; n++) lastSeen[n] = 999;
       for (let k = 0; k < last30.length; k++) {
         const rn = last30[k].number;
         if (rn !== undefined && rn !== -1 && lastSeen[rn] === 999) lastSeen[rn] = k;
       }
-      // Sort pool by most-overdue first
       const sortedPool = numberPool.slice().sort((a, b) => lastSeen[b] - lastSeen[a]);
       const bestNum = sortedPool[0];
-      // top3 = overdue order, fill to 3
       const top3 = sortedPool.slice(0, 3);
-      while (top3.length < 3) top3.push(numberPool[(top3.length) % numberPool.length]);
+      while (top3.length < 3) top3.push(numberPool[top3.length % numberPool.length]);
 
       const colorResult = deriveColorFromNumber(bestNum);
       const finalConf   = Math.min(96, baseConf + (p3 >= 2 ? 6 : 0));
-      const strategy    = 'Multi-Signal AI v4.0 [B:' + votes.BIG + ' S:' + votes.SMALL + '] — ' + (sigLabel.trim() || 'Balanced');
 
       return {
         'period': p16,
@@ -474,8 +542,8 @@
         'colorFormatted': colorResult.colorFormatted,
         'ballClass': colorResult.ballClass,
         'confidence': finalConf,
-        'strategyName': 'Smart AI Multi-Signal Brain v4.0',
-        'logicType': strategy,
+        'strategyName': 'Smart AI Adaptive Brain v2.0 (Autonomous)',
+        'logicType': stratLabel,
         'level': (p3 || 0) + 1,
         'isLocked': false,
         'timestamp': new Date().toISOString()

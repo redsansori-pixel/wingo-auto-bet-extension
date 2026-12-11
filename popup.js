@@ -835,7 +835,7 @@
               paperGate:        _popGate,
               paperAcc:         _popAcc,
               serverHealth:     _popSrv,
-              strategyText:     '['+_pgLvl2+'] ' + srcLabel2 + '  \u00B7  ' + badge + '  \u00B7  ' + raw.name + '  \u00B7  ' + locked.conf + '%',
+              strategyText:     '['+_pgLvl2+'] ' + srcLabel2 + '  \u00B7  ' + badge + '  \u00B7  ' + (val && val.currentPrediction && val.currentPrediction.logicType ? val.currentPrediction.logicType : raw.name) + '  \u00B7  ' + locked.conf + '%',
               paperStatusLine:  _pgIcon2 + ' ' + _pgLvl2 + ' MODE \u2014 ACC: ' + _accText2 + '  |  ' + (_popSrv.ok ? '\uD83C\uDF10 '+(_popSrv.latencyMs||'')+'ms' : '\uD83D\uDD34 Offline')
           };
       }
@@ -856,7 +856,7 @@
               var sEl = el('txtPredictedSize');
               if (sEl) { sEl.innerHTML = '<span>ANALYSING</span>'; sEl.className = 'hero-size-banner size-pending'; }
               var stEl = el('txtStrategyName'), lgEl = el('txtLogicDescription');
-              if (stEl) stEl.textContent = '\ud83e\udde0 Anti-Trap Engine v3.0';
+              if (stEl) stEl.textContent = '\ud83e\udde0 Smart AI Adaptive Brain v2.0 (Autonomous)';
               var waitMsg2 = brain.confidence >= 75 ? '\ud83d\udcf6 Building signal \u2014 ' + brain.confidence + '%'
                            :                         '\ud83d\udce1 Analysing pattern \u2014 ' + brain.confidence + '%';
               if (lgEl) lgEl.textContent = waitMsg2;
@@ -879,10 +879,11 @@
           if (confVal) confVal.textContent = combConf + '%';
           if (confBar) confBar.style.width = combConf + '%';
 
-          // Override strategy label
+          // Override strategy label \u2014 use state's engine strategy when available
           var stratEl = el('txtStrategyName'), logicEl = el('txtLogicDescription');
-          if (stratEl) stratEl.textContent = '\uD83E\uDDE0 Anti-Trap Engine v3.0';
-          if (logicEl) logicEl.textContent = brain.strategyText;
+          var _stateLogic = val && val.currentPrediction && val.currentPrediction.logicType;
+          if (stratEl) stratEl.textContent = '\uD83E\uDDE0 Smart AI Adaptive Brain v2.0 (Autonomous)';
+          if (logicEl) logicEl.textContent = _stateLogic || brain.strategyText;
 
           // Paper-First status line under strategy (create if not present)
           var pgEl = el('popupPaperStatus');

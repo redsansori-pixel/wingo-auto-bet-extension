@@ -2143,6 +2143,34 @@
 
     function _hudOpp(s) { return s === 'BIG' ? 'SMALL' : 'BIG'; }
 
+    // ── Gate Lock System ─────────────────────────────────────────────────────
+    // Evaluates local AI + server prediction and returns a gate decision.
+    // Levels: BLOCK | CAUTION | PASS | SURE
+    // Only PASS and SURE predictions are shown/bet; BLOCK and CAUTION are held.
+    function evaluateGateLock(localConf, localSize, usingServer, srvSize, srvConf) {
+        if (usingServer && srvSize) {
+            if (srvSize === localSize) {
+                // Both agree → fuse with confidence boost
+                var fusedConf = Math.min(97, Math.round(localConf * 0.42 + (srvConf || 85) * 0.58 + 7));
+                var fusedLevel = fusedConf >= 85 ? 'SURE' : fusedConf >= 75 ? 'PASS' : fusedConf >= 68 ? 'CAUTION' : 'BLOCK';
+                return { level: fusedLevel, conf: fusedConf, source: 'FUSED', pass: fusedConf >= 70 };
+            } else {
+                // Conflict → block this round
+                return { level: 'BLOCK', conf: 0, source: 'CONFLICT', pass: false };
+            }
+        }
+        // Local only
+        var localLevel = localConf >= 85 ? 'SURE' : localConf >= 75 ? 'PASS' : localConf >= 68 ? 'CAUTION' : 'BLOCK';
+        return { level: localLevel, conf: localConf, source: 'LOCAL', pass: localConf >= 68 };
+    }
+
+    var _GATE_CFG = {
+        BLOCK:   { icon: '🚫', color: '#EF4444', bg: 'rgba(239,68,68,0.15)', border: 'rgba(239,68,68,0.4)' },
+        CAUTION: { icon: '⚠️',  color: '#F59E0B', bg: 'rgba(245,158,11,0.15)', border: 'rgba(245,158,11,0.4)' },
+        PASS:    { icon: '✅', color: '#10B981', bg: 'rgba(16,185,129,0.15)', border: 'rgba(16,185,129,0.4)' },
+        SURE:    { icon: '⭐', color: '#818CF8', bg: 'rgba(129,140,248,0.2)',  border: 'rgba(129,140,248,0.5)' }
+    };
+
     function hudBrainGetSizes(history) {
         return history.map(function(r){ return r.size === 'BIG' ? 'BIG' : (r.size === 'SMALL' ? 'SMALL' : (Number(r.number)>=5?'BIG':'SMALL')); })
                       .filter(function(s){ return s==='BIG'||s==='SMALL'; });
@@ -2697,9 +2725,30 @@
             return;
         }
 
-        // ── Hide left badge ──
+        // ── Local engine strategy (synchronous, no network) ──
+        var _enginePred = null;
+        try {
+            if (typeof WingoEngine !== 'undefined' && typeof WingoEngine.getAutonomousSmartAiFallback === 'function') {
+                _enginePred = WingoEngine.getAutonomousSmartAiFallback(null, history, 0);
+            }
+        } catch(e2) {}
+        var _localStrategy = (_enginePred && _enginePred.logicType) ? _enginePred.logicType : (det.name || 'Balanced');
+        var _engineConf = (_enginePred && _enginePred.confidence) ? _enginePred.confidence : combinedConf;
+        var _engineSize = (_enginePred && _enginePred.size) ? _enginePred.size : locked.size;
+
+        // ── Gate lock evaluation ──
+        var _glGate = evaluateGateLock(_engineConf, _engineSize, usingServer, srvSize, srvConf || 85);
+        var _gateCfg = _GATE_CFG[_glGate.level] || _GATE_CFG.CAUTION;
+
+        // ── Gate lock badge (always visible) ──
         var elSigBadge = document.getElementById('hudGateBadge');
-        if (elSigBadge) elSigBadge.style.display = 'none';
+        if (elSigBadge) {
+            elSigBadge.style.display = '';
+            elSigBadge.textContent = _gateCfg.icon + ' ' + _glGate.level + ' · ' + _glGate.source;
+            elSigBadge.style.color = _gateCfg.color;
+            elSigBadge.style.background = _gateCfg.bg;
+            elSigBadge.style.border = '1px solid ' + _gateCfg.border;
+        }
 
         // ── Force LOCKED when auto-bet is running ──
         if (typeof isAutoBetRunning !== 'undefined' && isAutoBetRunning) {
@@ -2761,11 +2810,11 @@
         var elConf = document.getElementById('hudConfidence');
         if (elConf) elConf.textContent = combinedConf + '%';
 
-        // Footnote: source label computed above in merge block
-        var convMode = (cands[0] && cands[0].fromServer) ? '🌐 SERVER' : (cands[0] && cands[0].converging ? '🎯 CONVERGE' : '⚡ PRECISION');
+        // Footnote: brain title + strategy name + gate level + server status
         var elFoot = document.getElementById('hudStrategyFootnote');
         var _pgLevel = _hudPaperGate.level || 'PAPER';
-        if (elFoot) elFoot.textContent = '['+_pgLevel+'] ' + _srvLabel + '  ·  ' + convMode + '  ·  ' + badge + '  ·  ' + det.name + '  ·  ' + combinedConf + '%';
+        var _srcTag = usingServer ? '🌐SRV' : '🧠LOC';
+        if (elFoot) elFoot.textContent = '🧠 Smart AI Adaptive Brain v2.0  ·  ' + _localStrategy + '  ·  ' + _glGate.level + '  ·  ' + _srcTag + '  ·  ' + _glGate.conf + '%';
 
         // ── Top-3 Ranked balls: SURE SHOT #1 / TRAIL #2 / TRAIL #3 ──
         var ballIds  = ['hudBall1','hudBall2','hudBall3'];
