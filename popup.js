@@ -840,119 +840,95 @@
           };
       }
 
-      // \u2500\u2500 Render: writes into the MAIN popup UI elements \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
-      // Overrides val.currentPrediction display with engine-computed values.
-      // Runs after streak13() so it has final say on what the user sees.
+      // ── Render: unified prediction display ────────────────────────
+      // PRIMARY: background state (server-fused). FALLBACK: local engine.
       function renderBrainPrediction(history) {
           if (!Array.isArray(history) || history.length < 5) return;
-          var brain = computeBrainPrediction(history);
-          if (!brain.nextSize || !brain.candidates.length) return;
-
-          // \u2500\u2500 SIZE GATE: show when size pattern signal \u2265 85% \u2500\u2500
-          // Confidence shown = real rolling hit rate once \u2265 10 calibration rounds done.
           var el = function(id){ return document.getElementById(id); };
-          var combConf = brain.combinedConf || brain.confidence;
-          if (brain.confidence < 85) {
-              var sEl = el('txtPredictedSize');
-              if (sEl) { sEl.innerHTML = '<span>ANALYSING</span>'; sEl.className = 'hero-size-banner size-pending'; }
-              var stEl = el('txtStrategyName'), lgEl = el('txtLogicDescription');
-              if (stEl) stEl.textContent = '\ud83e\udde0 Smart AI Adaptive Brain v2.0 (Autonomous)';
-              var waitMsg2 = brain.confidence >= 75 ? '\ud83d\udcf6 Building signal \u2014 ' + brain.confidence + '%'
-                           :                         '\ud83d\udce1 Analysing pattern \u2014 ' + brain.confidence + '%';
-              if (lgEl) lgEl.textContent = waitMsg2;
-              var cEl = el('txtConfidence'), bEl = el('barConfidence');
-              if (cEl) cEl.textContent = brain.confidence + '%';
-              if (bEl) { bEl.style.width = brain.confidence + '%'; bEl.style.background = '#64748B'; }
+
+          // PRIMARY: background state prediction
+          var bgPred = val && val.currentPrediction;
+          var bgSize = bgPred && (bgPred.size === 'BIG' || bgPred.size === 'SMALL') ? bgPred.size : null;
+          var bgConf = bgPred && bgPred.confidence >= 55 ? bgPred.confidence : null;
+
+          if (bgSize && bgConf) {
+              var isBig = (bgSize === 'BIG');
+              var sizeEl = el('txtPredictedSize');
+              if (sizeEl) { sizeEl.innerHTML = '<span>' + bgSize + '</span>'; sizeEl.className = 'hero-size-banner ' + (isBig ? 'size-big' : 'size-small'); }
+              var confVal = el('txtConfidence'), confBar = el('barConfidence');
+              if (confVal) confVal.textContent = bgConf + '%';
+              if (confBar) { confBar.style.width = bgConf + '%'; confBar.style.background = isBig ? '#818CF8' : '#34D399'; }
+              var stratEl = el('txtStrategyName'), logicEl = el('txtLogicDescription');
+              if (stratEl) stratEl.textContent = '🧠 Smart AI Adaptive Brain v2.0 (Autonomous)';
+              var _srcBadge = bgPred.serverFused ? '🌐 SERVER AI ✓ FUSED' : bgPred.fromServer ? '🌐 SERVER AI' : '🧠 LOCAL AI';
+              var _pgLvl = (val && val.liveGate) ? (val.liveGate.level || 'PAPER') : 'PAPER';
+              if (logicEl) logicEl.textContent = '[' + _pgLvl + '] ' + _srcBadge + ' · ' + (bgPred.logicType || bgPred.strategyName || 'Smart AI Adaptive Brain') + ' · ' + bgConf + '%';
+              var pgEl = el('popupPaperStatus');
+              if (!pgEl) {
+                  pgEl = document.createElement('div'); pgEl.id = 'popupPaperStatus';
+                  pgEl.style.cssText = 'font-size:9px;font-weight:700;letter-spacing:0.04em;padding:3px 10px;margin:3px 0;border-radius:5px;text-align:center;';
+                  if (logicEl && logicEl.parentNode) logicEl.parentNode.insertBefore(pgEl, logicEl.nextSibling);
+              }
+              var LCFG2 = { PAPER:{color:'#94A3B8',bg:'rgba(148,163,184,0.12)',border:'rgba(148,163,184,0.3)'}, TESTING:{color:'#F59E0B',bg:'rgba(245,158,11,0.12)',border:'rgba(245,158,11,0.3)'}, LIVE:{color:'#10B981',bg:'rgba(16,185,129,0.12)',border:'rgba(16,185,129,0.3)'}, SURE:{color:'#818CF8',bg:'rgba(129,140,248,0.15)',border:'rgba(129,140,248,0.4)'}, LOCKED:{color:'#F59E0B',bg:'rgba(245,158,11,0.18)',border:'rgba(245,158,11,0.5)'} };
+              var gc2 = LCFG2[_pgLvl] || LCFG2.PAPER;
+              pgEl.style.color = gc2.color; pgEl.style.background = gc2.bg; pgEl.style.border = '1px solid ' + gc2.border;
+              var _acc2 = (val && val.paperAccuracy) || {};
+              var _accTxt2 = (_acc2.w20 !== null && _acc2.w20 !== undefined) ? _acc2.w20 + '% (20r)' : (_acc2.w10 !== null && _acc2.w10 !== undefined) ? _acc2.w10 + '% (10r)' : (_acc2.w5 !== null && _acc2.w5 !== undefined) ? _acc2.w5 + '% (5r)' : 'Calibrating';
+              var _pgIco = { PAPER:'📋', TESTING:'🔬', LIVE:'🟢', SURE:'⭐', LOCKED:'🔒' };
+              var _srvTxt = (val && val.serverHealth && val.serverHealth.ok) ? ('🌐 ' + (val.serverHealth.latencyMs || '') + 'ms') : '🔴 Offline';
+              pgEl.textContent = (_pgIco[_pgLvl] || '📋') + ' ' + _pgLvl + ' — ACC: ' + _accTxt2 + ' | ' + _srvTxt;
+              var ballFn = function(numVal) {
+                  var n = Number(numVal), cls = 'ball-red', col = 'Red';
+                  if (n === 0) { cls = 'ball-dual-red'; col = 'Red + Violet'; }
+                  else if (n === 5) { cls = 'ball-dual-green'; col = 'Green + Violet'; }
+                  else if ([1,3,7,9].indexOf(n) !== -1) { cls = 'ball-green'; col = 'Green'; }
+                  return { number: n, ballClass: cls, colorFormatted: col };
+              };
+              var top3bg = Array.isArray(bgPred.top3Numbers) && bgPred.top3Numbers.length >= 3 ? bgPred.top3Numbers : null;
+              if (top3bg) {
+                  var ballIds2=['ballPick1','ballPick2','ballPick3'], colorIds2=['colorPick1','colorPick2','colorPick3'], probIds2=['probPick1','probPick2','probPick3'];
+                  var rankLbls2=['SURE SHOT','TRAIL 2','TRAIL 3'], probs2=[65,22,13];
+                  for (var r2=0; r2<3; r2++) {
+                      var bi2=el(ballIds2[r2]), ci2=el(colorIds2[r2]), pi2=el(probIds2[r2]), inf2=ballFn(top3bg[r2]);
+                      if (bi2) { bi2.textContent=inf2.number; bi2.className='ball ball-xl '+inf2.ballClass; bi2.style.boxShadow=r2===0?'0 0 10px 3px rgba(16,185,129,0.6)':''; }
+                      if (ci2) ci2.textContent=inf2.colorFormatted;
+                      if (pi2) pi2.textContent=rankLbls2[r2]+' · '+probs2[r2]+'%';
+                  }
+                  var inf0=ballFn(top3bg[0]), colorEl0=el('txtPredictedColor');
+                  if (colorEl0) { colorEl0.textContent=inf0.colorFormatted; var cc0=inf0.colorFormatted.toLowerCase(); colorEl0.className='color-badge '+(cc0.includes('violet')?'color-violet':cc0.includes('green')?'color-green':'color-red'); }
+              }
               return;
           }
 
-          // \u2705 SIZE GATE OPEN \u2014 render prediction with calibrated confidence
-          // Override size banner
-          var sizeEl = el('txtPredictedSize');
-          if (sizeEl) {
-              sizeEl.innerHTML = '<span>' + brain.nextSize + '</span>';
-              sizeEl.className = 'hero-size-banner ' + (brain.nextSize === 'BIG' ? 'size-big' : 'size-small');
+          // FALLBACK: local engine
+          var brain = computeBrainPrediction(history);
+          if (!brain.nextSize || !brain.candidates.length) return;
+          var combConf = brain.combinedConf || brain.confidence;
+          if (brain.confidence < 65) {
+              var sEl=el('txtPredictedSize'); if(sEl){sEl.innerHTML='<span>ANALYSING</span>';sEl.className='hero-size-banner size-pending';}
+              var stEl=el('txtStrategyName'), lgEl=el('txtLogicDescription');
+              if(stEl) stEl.textContent='🧠 Smart AI Adaptive Brain v2.0 (Autonomous)';
+              if(lgEl) lgEl.textContent='📡 Analysing pattern — '+brain.confidence+'%';
+              var cElF=el('txtConfidence'), bElF=el('barConfidence');
+              if(cElF) cElF.textContent=brain.confidence+'%';
+              if(bElF){bElF.style.width=brain.confidence+'%';bElF.style.background='#64748B';}
+              return;
           }
-
-          // Override confidence — show combined precision score
-          var confVal = el('txtConfidence'), confBar = el('barConfidence');
-          if (confVal) confVal.textContent = combConf + '%';
-          if (confBar) confBar.style.width = combConf + '%';
-
-          // Override strategy label \u2014 use state's engine strategy when available
-          var stratEl = el('txtStrategyName'), logicEl = el('txtLogicDescription');
-          var _stateLogic = val && val.currentPrediction && val.currentPrediction.logicType;
-          if (stratEl) stratEl.textContent = '\uD83E\uDDE0 Smart AI Adaptive Brain v2.0 (Autonomous)';
-          if (logicEl) logicEl.textContent = _stateLogic || brain.strategyText;
-
-          // Paper-First status line under strategy (create if not present)
-          var pgEl = el('popupPaperStatus');
-          if (!pgEl) {
-              pgEl = document.createElement('div');
-              pgEl.id = 'popupPaperStatus';
-              pgEl.style.cssText = 'font-size:9px;font-weight:700;letter-spacing:0.04em;padding:3px 10px;margin:3px 0;border-radius:5px;text-align:center;';
-              if (logicEl && logicEl.parentNode) logicEl.parentNode.insertBefore(pgEl, logicEl.nextSibling);
-          }
-          var _gate2 = brain.paperGate || {};
-          var LCFG2 = {
-              PAPER:  { color:'#94A3B8', bg:'rgba(148,163,184,0.12)', border:'rgba(148,163,184,0.3)' },
-              TESTING:{ color:'#F59E0B', bg:'rgba(245,158,11,0.12)',  border:'rgba(245,158,11,0.3)' },
-              LIVE:   { color:'#10B981', bg:'rgba(16,185,129,0.12)',  border:'rgba(16,185,129,0.3)' },
-              SURE:   { color:'#818CF8', bg:'rgba(129,140,248,0.15)', border:'rgba(129,140,248,0.4)' },
-              LOCKED: { color:'#F59E0B', bg:'rgba(245,158,11,0.18)', border:'rgba(245,158,11,0.5)' }
-          };
-          var gc2 = LCFG2[_gate2.level || 'PAPER'] || LCFG2.PAPER;
-          pgEl.style.color = gc2.color; pgEl.style.background = gc2.bg; pgEl.style.border = '1px solid '+gc2.border;
-          pgEl.textContent = brain.paperStatusLine || (_gate2.level || 'PAPER') + ' MODE';
-
-          // Override color badge from rank-1 candidate
-          var c1 = brain.candidates[0];
-          if (c1) {
-              var colorEl = el('txtPredictedColor');
-              if (colorEl) {
-                  colorEl.textContent = c1.color;
-                  var cc = c1.color.toLowerCase();
-                  colorEl.className = 'color-badge ' +
-                      (cc.includes('violet') ? 'color-violet' : cc.includes('green') ? 'color-green' : 'color-red');
-              }
-          }
-
-          // Override top-3 balls with full 0-9 ranked candidates
-          var ballIds  = ['ballPick1','ballPick2','ballPick3'];
-          var probIds  = ['probPick1','probPick2','probPick3'];
-          var colorIds = ['colorPick1','colorPick2','colorPick3'];
-          for (var r = 0; r < 3; r++) {
-              var c    = brain.candidates[r];
-              var bEl  = el(ballIds[r]);
-              var pEl  = el(probIds[r]);
-              var cEl  = el(colorIds[r]);
-              if (!bEl) continue;
-              if (c) {
-                  bEl.textContent = c.number;
-                  bEl.className   = 'ball ball-xl ' + (c.ballClass || 'ball-muted');
-                  if (r === 0 && c.converging) bEl.style.boxShadow = '0 0 10px 3px rgba(16,185,129,0.7)';
-                  else bEl.style.boxShadow = '';
-                  if (pEl) pEl.textContent = (c.rank || ['SURE SHOT','TRAIL 2','TRAIL 3'][r]) + ' · ' + c.prob + '%';
-                  if (cEl) cEl.textContent = c.color;
-              } else {
-                  bEl.textContent = '?'; bEl.className = 'ball ball-xl ball-muted';
-                  if (pEl) pEl.textContent = '--%';
-                  if (cEl) cEl.textContent = '-';
-              }
-          }
-
-          // ── Push popup brain result to storage so HUD panel shows the SAME prediction ──
-          try {
-              chrome.storage.local.set({ wingo_brain_pred: {
-                  size:         brain.nextSize,
-                  confidence:   brain.confidence,
-                  status:       brain.status,
-                  patternName:  brain.patternName,
-                  strategyText: brain.strategyText,
-                  candidates:   brain.candidates,
-                  timestamp:    Date.now()
-              }});
-          } catch(e) {}
+          var sizeEl2=el('txtPredictedSize'); if(sizeEl2){sizeEl2.innerHTML='<span>'+brain.nextSize+'</span>';sizeEl2.className='hero-size-banner '+(brain.nextSize==='BIG'?'size-big':'size-small');}
+          var confVal2=el('txtConfidence'), confBar2=el('barConfidence');
+          if(confVal2)confVal2.textContent=combConf+'%'; if(confBar2)confBar2.style.width=combConf+'%';
+          var stratEl2=el('txtStrategyName'), logicEl2=el('txtLogicDescription');
+          if(stratEl2)stratEl2.textContent='🧠 Smart AI Adaptive Brain v2.0 (Autonomous)';
+          if(logicEl2)logicEl2.textContent=brain.strategyText;
+          var pgEl2=el('popupPaperStatus');
+          if(!pgEl2){pgEl2=document.createElement('div');pgEl2.id='popupPaperStatus';pgEl2.style.cssText='font-size:9px;font-weight:700;letter-spacing:0.04em;padding:3px 10px;margin:3px 0;border-radius:5px;text-align:center;';if(logicEl2&&logicEl2.parentNode)logicEl2.parentNode.insertBefore(pgEl2,logicEl2.nextSibling);}
+          var LCFG3={PAPER:{color:'#94A3B8',bg:'rgba(148,163,184,0.12)',border:'rgba(148,163,184,0.3)'},TESTING:{color:'#F59E0B',bg:'rgba(245,158,11,0.12)',border:'rgba(245,158,11,0.3)'},LIVE:{color:'#10B981',bg:'rgba(16,185,129,0.12)',border:'rgba(16,185,129,0.3)'},SURE:{color:'#818CF8',bg:'rgba(129,140,248,0.15)',border:'rgba(129,140,248,0.4)'},LOCKED:{color:'#F59E0B',bg:'rgba(245,158,11,0.18)',border:'rgba(245,158,11,0.5)'}};
+          var _gate3=brain.paperGate||{},gc3=LCFG3[_gate3.level||'PAPER']||LCFG3.PAPER;
+          pgEl2.style.color=gc3.color;pgEl2.style.background=gc3.bg;pgEl2.style.border='1px solid '+gc3.border;
+          pgEl2.textContent=brain.paperStatusLine||(_gate3.level||'PAPER')+' MODE';
+          var c1b=brain.candidates[0]; if(c1b){var cElF2=el('txtPredictedColor');if(cElF2){cElF2.textContent=c1b.color;var ccF=c1b.color.toLowerCase();cElF2.className='color-badge '+(ccF.includes('violet')?'color-violet':ccF.includes('green')?'color-green':'color-red');}}
+          var ballIdsF=['ballPick1','ballPick2','ballPick3'],probIdsF=['probPick1','probPick2','probPick3'],colorIdsF=['colorPick1','colorPick2','colorPick3'];
+          for(var rF=0;rF<3;rF++){var cF=brain.candidates[rF],bEF=el(ballIdsF[rF]),pEF=el(probIdsF[rF]),cEF=el(colorIdsF[rF]);if(!bEF)continue;if(cF){bEF.textContent=cF.number;bEF.className='ball ball-xl '+(cF.ballClass||'ball-muted');bEF.style.boxShadow=(rF===0&&cF.converging)?'0 0 10px 3px rgba(16,185,129,0.7)':'';if(pEF)pEF.textContent=(cF.rank||['SURE SHOT','TRAIL 2','TRAIL 3'][rF])+' · '+cF.prob+'%';if(cEF)cEF.textContent=cF.color;}else{bEF.textContent='?';bEF.className='ball ball-xl ball-muted';if(pEF)pEF.textContent='--%';if(cEF)cEF.textContent='-';}}
       }
 
       function streak30(streak31)

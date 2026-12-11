@@ -2593,6 +2593,27 @@
         var accurate= locked.status==='LOCKED'||(det.accurate&&locked.status==='ACTIVE');
 
         // ── SERVER-FIRST prediction merge ────────────────────────────────────
+        // ── BACKGROUND STATE: use liveState.currentPrediction as primary if available ──
+        // This ensures HUD shows the SAME prediction as popup (single source of truth).
+        var _bgPred = liveState && liveState.currentPrediction;
+        var _bgSize = _bgPred && (_bgPred.size === 'BIG' || _bgPred.size === 'SMALL') ? _bgPred.size : null;
+        var _bgConf = _bgPred && _bgPred.confidence >= 55 ? _bgPred.confidence : null;
+        if (_bgSize && _bgConf) {
+            // Override local+server with background state (server-fused)
+            locked   = _hudStabilize(_bgSize, _bgConf);
+            accurate = true;
+            // Also feed top3Numbers into _apiPred.candidates if available
+            if (!_apiPred) _apiPred = {};
+            _apiPred.size       = _bgSize;
+            _apiPred.confidence = _bgConf;
+            if (Array.isArray(_bgPred.top3Numbers) && _bgPred.top3Numbers.length >= 3) {
+                _apiPred.candidates = _bgPred.top3Numbers.map(function(n, idx) {
+                    var nn = Number(n);
+                    return { number: nn, prob: [65,22,13][idx]||10, color: HUD_DIGIT_COLOR[nn]||'Red', rank: ['SURE SHOT','TRAIL 2','TRAIL 3'][idx]||'TRAIL', fromServer: true };
+                });
+            }
+        }
+
         // _apiPred persists from last GOOD call even if latest call errored.
         // Server is primary source; local engine is fallback only.
         var usingServer = false;

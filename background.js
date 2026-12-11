@@ -107,6 +107,127 @@ async function initServerSession() {
   } catch(e) {}
 }
 
+// ── Module-scope server auth helpers ──────────────────────────────────────
+// Duplicated from API_PREDICT handler so the prediction pipeline can call
+// them directly without going through the message router.
+async function _signCall(deviceId, ts) {
+  try {
+    const enc = new TextEncoder();
+    const keyData = enc.encode(deviceId.split('').reverse().join('') + ':wingo-vip-ext');
+    const msgData = enc.encode(deviceId + ':' + ts + ':wingo');
+    const ck = await crypto.subtle.importKey('raw', keyData, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const buf = await crypto.subtle.sign('HMAC', ck, msgData);
+    return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+  } catch(_) {
+    let h = 0;
+    for (let i = 0; i < deviceId.length; i++) h = Math.imul(31, h) + deviceId.charCodeAt(i) | 0;
+    return Math.abs(h).toString(16).padStart(8, '0') + deviceId.slice(-8);
+  }
+}
+
+async function _bootstrapKey(deviceId) {
+  try {
+    const ts = Math.floor(Date.now() / 60000);
+    const sig = await _signCall(deviceId, ts);
+    const ctrl = new AbortController();
+    const tid = setTimeout(() => ctrl.abort(), 8000);
+    const res = await fetch('https://server.wingoaibot.com/api/v1/extension/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Client': 'wingo-extension', 'X-Client-Version': '1.1', 'X-Device-Signature': sig },
+      signal: ctrl.signal,
+      body: JSON.stringify({ deviceId, platform: 'chrome-extension', version: '1.1', timestamp: ts })
+    });
+    clearTimeout(tid);
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (data && data.success && (data.apiKey || data.sessionToken || data.token)) {
+      const token = data.apiKey || data.sessionToken || data.token;
+      await chrome.storage.local.set({ wingoPredApiKey: token, wingoPredServerTier: data.tier || 'registered' });
+      return token;
+    }
+  } catch(_) {}
+  return null;
+}
+
+// Fuse a server prediction into state.currentPrediction then rebroadcast.
+// Called async after every local prediction so both popup and HUD receive
+// the same server-enhanced result.
+async function _mergeServerPrediction(period, history, duration) {
+  try {
+    const cfg = await chrome.storage.local.get(['wingoPredApiKey', 'wingoPredDeviceId']);
+    let devId = cfg.wingoPredDeviceId;
+    if (!devId) { devId = generateDeviceId(); await chrome.storage.local.set({ wingoPredDeviceId: devId }); }
+    let key = cfg.wingoPredApiKey;
+    if (!key) {
+      key = await _bootstrapKey(devId);
+      if (!key) key = 'ext-' + devId.slice(6, 22);
+      await chrome.storage.local.set({ wingoPredApiKey: key });
+    }
+    const doFetch = async (k) => {
+      const ts = Math.floor(Date.now() / 60000);
+      const sig = await _signCall(devId, ts);
+      const ctrl = new AbortController();
+      const tid = setTimeout(() => ctrl.abort(), 7000);
+      const res = await fetch('https://server.wingoaibot.com/api/v1/extension/predict', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Client': 'wingo-extension', 'X-Client-Version': '1.1', 'X-Device-Signature': sig, 'Authorization': 'Bearer ' + k },
+        signal: ctrl.signal,
+        body: JSON.stringify({ apiKey: k, deviceId: devId, gameType: 'wingo', period: duration || '30s', targetId: period, timestamp: ts, signature: sig, history: history.slice(0, 100) })
+      });
+      clearTimeout(tid);
+      return res;
+    };
+    let res = await doFetch(key);
+    if (res.status === 401) {
+      await chrome.storage.local.remove(['wingoPredApiKey']);
+      const nk = await _bootstrapKey(devId);
+      key = nk || ('ext-' + devId.slice(6, 22));
+      await chrome.storage.local.set({ wingoPredApiKey: key });
+      res = await doFetch(key);
+    }
+    const data = await res.json().catch(() => ({}));
+    const pred = data.prediction || data.data || (data.size ? data : null);
+    if (!pred || (pred.size !== 'BIG' && pred.size !== 'SMALL')) return;
+    if (data.tier) chrome.storage.local.set({ wingoPredServerTier: data.tier });
+
+    // Guard: only merge if still for the same period
+    if (!state.currentPrediction || state.currentPrediction.period !== period) return;
+
+    const srvSize = pred.size;
+    const srvConf = (pred.confidence >= 50 && pred.confidence <= 99) ? pred.confidence : 85;
+    const localConf = state.currentPrediction.confidence || 65;
+    const fusedConf = (srvSize === state.currentPrediction.size)
+      ? Math.min(97, Math.round(localConf * 0.35 + srvConf * 0.65 + 5))
+      : srvConf;
+
+    // Merge top-3 numbers from server candidates (validate size range)
+    let top3 = state.currentPrediction.top3Numbers || [];
+    if (Array.isArray(pred.candidates) && pred.candidates.length >= 2) {
+      const rMin = srvSize === 'BIG' ? 5 : 0, rMax = srvSize === 'BIG' ? 9 : 4;
+      const v = pred.candidates
+        .map(c => Number(c.number !== undefined ? c.number : c.num))
+        .filter(n => !isNaN(n) && n >= rMin && n <= rMax)
+        .slice(0, 3);
+      if (v.length >= 2) top3 = v;
+    }
+
+    state.currentPrediction = {
+      ...state.currentPrediction,
+      size: srvSize,
+      confidence: fusedConf,
+      top3Numbers: top3.length >= 2 ? top3 : (state.currentPrediction.top3Numbers || top3),
+      fromServer: true,
+      serverFused: (srvSize === state.currentPrediction.size),
+      serverConf: srvConf
+    };
+    console.log('[WinGo Background] 🔀 Server-Local Fusion: ' + srvSize + ' @ ' + fusedConf + '% (srv:' + srvConf + '% local:' + localConf + '% ' + (state.currentPrediction.serverFused ? 'AGREE' : 'OVERRIDE') + ')');
+    await syncStateToStorage();
+    broadcastUpdate('NEW_PREDICTION', { duration: state.activeDuration, prediction: state.currentPrediction, lossStreak: state.lossStreaks[state.activeDuration] || 0, stats: state.stats });
+  } catch(_) {
+    // Silent — local prediction stays active
+  }
+}
+
 async function init()
 {
   console.log(
@@ -237,6 +358,7 @@ async function processNewHistory(duration2, rawArr, forceSync = false)
         'lossStreak': lossStreaks2,
         'stats': state.stats
       });
+    _mergeServerPrediction(targetPeriod, recent, duration2).catch(() => {});
   }
   else
   {
@@ -255,6 +377,7 @@ async function processNewHistory(duration2, rawArr, forceSync = false)
         'lossStreak': lossStreaks3,
         'stats': state.stats
       });
+      _mergeServerPrediction(targetPeriod, recent, duration2).catch(() => {});
     }
   }
 }
@@ -540,7 +663,7 @@ chrome.runtime.onConnect.addListener(port =>
           'prediction': state.currentPrediction,
           'lossStreak': lossStreak,
           'stats': state.stats
-        }), sendFn(
+        }), _mergeServerPrediction(pagePeriod, histories, activeDuration2).catch(() => {}), sendFn(
         {
           'success': true,
           'targetPeriod': pagePeriod
