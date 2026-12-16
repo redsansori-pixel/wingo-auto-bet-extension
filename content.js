@@ -249,58 +249,8 @@
     // Rule 3: If 7 levels don't fit in 50% → show "Low Wallet Balance" error.
     // =========================================================================
     function calculateStrict7LevelBaseStake() {
-        // Safe variable access — guard against early calls before vars are initialized
-        const _mult = (typeof autoBetMartingale !== 'undefined') ? autoBetMartingale : '2X';
-        const _mode = (typeof autoBetMode !== 'undefined') ? autoBetMode : 'SIZE';
-        const _userBase = (typeof userConfiguredBaseStake === 'number' && userConfiguredBaseStake >= 1) ? userConfiguredBaseStake : null;
-        const _userOverride = (typeof _userOverrodeBaseStake !== 'undefined') ? _userOverrodeBaseStake : false;
-
-        const wallet = (liveWalletBalance > 0) ? liveWalletBalance : scrapeLiveWalletBalance();
-
-        // If wallet known: auto-calculate best-fit stake
-        if (wallet && wallet > 0) {
-            const bettingFund = wallet * 0.70; // ✅ FIX: use 70% as betting fund (was 50% — too strict)
-            const modeMultiplier = _mode === '3_NUMBERS' ? 3 : _mode === 'COMBO' ? 4 : 1;
-
-            // Try to fit 7 levels first; if not, gracefully fall back to 3 levels, then 1 level
-            const seriesSum7 = _mult === '3X' ? 1093 : _mult === 'FLAT' ? 7 : 127;
-            const seriesSum3 = _mult === '3X' ? 13   : _mult === 'FLAT' ? 3 : 7;   // 1+2+4=7 for 2X, 1+3+9=13 for 3X
-            const seriesSum1 = 1; // Single level minimum
-
-            const maxBase7 = Math.floor(bettingFund / (seriesSum7 * modeMultiplier));
-            const maxBase3 = Math.floor(bettingFund / (seriesSum3 * modeMultiplier));
-
-            if (maxBase7 >= 1) {
-                // ✅ 7 levels fit — full Martingale available
-                _walletTooLow = false;
-                _activeMartingaleLevels = 7;
-                const autoBase = Math.max(1, maxBase7);
-                if (!_userOverride) return autoBase;
-            } else if (maxBase3 >= 1) {
-                // ⚠️ Only 3 levels fit — reduce Martingale depth, don't stop
-                _walletTooLow = false;
-                _activeMartingaleLevels = 3;
-                console.info(`[WinGo AutoBet] ⚠️ Low wallet ₹${wallet.toFixed(0)}: using 3-level Martingale (base ₹${maxBase3})`);
-                const autoBase = Math.max(1, maxBase3);
-                if (!_userOverride) return autoBase;
-            } else if (bettingFund >= modeMultiplier) {
-                // ⚠️ Only flat single-bet fits — no Martingale, just flat ₹1
-                _walletTooLow = false;
-                _activeMartingaleLevels = 1;
-                console.info(`[WinGo AutoBet] ⚠️ Very low wallet ₹${wallet.toFixed(0)}: flat single-level betting at ₹1`);
-                if (!_userOverride) return 1;
-            } else {
-                // ❌ Can't even place ₹1 — truly too low, but return 1 and let UI warn gracefully
-                _walletTooLow = true;
-                _activeMartingaleLevels = 1;
-                console.warn(`[WinGo AutoBet] ❌ Wallet ₹${wallet.toFixed(0)} too low even for ₹1 bet. Waiting...`);
-                return _userBase || 1;
-            }
-        }
-
-        _walletTooLow = false;
-        _activeMartingaleLevels = typeof _activeMartingaleLevels !== 'undefined' ? _activeMartingaleLevels : 7;
-        return _userBase || 10;
+        if (riskSession) return riskSession.baseStake;
+        return WingoRisk.createSession({ ...riskCfg, balance: currentBalance(), paper: paperMode, day: todayKey() }).baseStake;
     }
 
     // Track wallet-too-low state and user override flag
@@ -313,40 +263,7 @@
     // Returns { ok: true, warning?: string } always (never ok:false for small wallets)
     // =========================================================================
     function checkWalletFeasibility() {
-        const wallet = (liveWalletBalance > 0) ? liveWalletBalance : scrapeLiveWalletBalance();
-        if (!wallet || wallet <= 0) return { ok: true }; // Can't verify — allow
-
-        const _mult = (typeof autoBetMartingale !== 'undefined') ? autoBetMartingale : '2X';
-        const _mode = (typeof autoBetMode !== 'undefined') ? autoBetMode : 'SIZE';
-        const bettingFund = wallet * 0.70; // ✅ 70% betting fund (was 50% — too strict)
-        const modeMultiplier = _mode === '3_NUMBERS' ? 3 : _mode === 'COMBO' ? 4 : 1;
-
-        // Minimum required for a single ₹1 flat bet
-        const absoluteMin = 1 * modeMultiplier;
-        if (bettingFund < absoluteMin) {
-            // Truly can't even place ₹1 — still ok:true but set flag for UI warning
-            _walletTooLow = true;
-            return {
-                ok: true,
-                warning: `⚠️ Very low wallet ₹${wallet.toFixed(0)} — betting ₹1 flat (minimum mode)`
-            };
-        }
-
-        // Check if current level stake fits — if not, reduce level instead of stopping
-        if (typeof autoBetLevel !== 'undefined' && typeof autoBetStake !== 'undefined' && typeof getLevelMultiplier === 'function') {
-            const currentMult = getLevelMultiplier(autoBetLevel, _mult);
-            const thisRoundCost = autoBetStake * currentMult * modeMultiplier;
-            if (thisRoundCost > bettingFund) {
-                // ✅ FIX: Don't return ok:false — instead signal level reset
-                return {
-                    ok: true,
-                    reduceLevelTo: 1,
-                    warning: `⚠️ Fund ₹${bettingFund.toFixed(0)} insufficient for LVL ${autoBetLevel} (₹${thisRoundCost.toFixed(0)}). Resetting to LVL 1 at ₹1`
-                };
-            }
-        }
-
-        _walletTooLow = false;
+        // Affordability is enforced by WingoRisk.check() before every bet; it halts instead of shrinking and continuing.
         return { ok: true };
     }
 
@@ -773,7 +690,7 @@
                             <span style="color: #94A3B8; font-size: 11px;">Base:</span>
                             <div style="display: flex; align-items: center; background: #0F172A; border: 1px solid #1E3A5F; border-radius: 4px; padding: 2px 7px; gap: 2px;">
                                 <span style="color: #94A3B8; font-size: 10px;">₹</span>
-                                <input type="number" id="hudAutoBetBaseStake" min="1" max="100000" step="1" value="10" title="Edit base stake" style="color: #38BDF8; font-weight: bold; font-size: 11px; min-width: 42px; max-width: 60px; text-align: center; background: transparent; border: none; outline: none;" />
+                                <input type="number" id="hudAutoBetBaseStake" min="1" max="100000" step="1" value="10" title="Set automatically from the Stake % below" readonly style="color: #38BDF8; font-weight: bold; font-size: 11px; min-width: 42px; max-width: 60px; text-align: center; background: transparent; border: none; outline: none;" />
                             </div>
                             <span style="color: #94A3B8; font-size: 11px; margin-left: 6px;">Mode:</span>
                             <select id="hudAutoBetMode" class="hud-autobet-select">
@@ -785,10 +702,33 @@
                         <div class="hud-autobet-inputs" style="margin-top: 2px;">
                             <span>Level:</span>
                             <select id="hudAutoBetMartingale" class="hud-autobet-select" style="flex: 1;">
-                                <option value="2X" selected>2X (7-LVL: 1x→2x→4x→8x→16x→32x→64x)</option>
+                                <option value="2X">2X (7-LVL: 1x→2x→4x→8x→16x→32x→64x)</option>
                                 <option value="3X">3X (7-LVL: 1x→3x→9x→27x→81x→243x→729x)</option>
-                                <option value="FLAT">Flat (1X × 7 Rounds)</option>
+                                <option value="FLAT" selected>Flat (same stake every round)</option>
                             </select>
+                        </div>
+                        <div class="hud-autobet-inputs" style="margin-top: 2px;">
+                            <select id="hudRiskMode" class="hud-autobet-select" style="flex: 1;">
+                                <option value="PAPER" selected>🧪 Paper (no money placed)</option>
+                                <option value="REAL">💸 Real money</option>
+                            </select>
+                        </div>
+                        <div class="hud-autobet-inputs" style="margin-top: 2px; font-size: 10px; color: #94A3B8; gap: 4px;">
+                            <span>Stake</span>
+                            <select id="hudRiskStake" class="hud-autobet-select"><option value="1">1%</option><option value="1.5">1.5%</option><option value="2">2%</option></select>
+                            <span>Stop</span>
+                            <select id="hudRiskStopLoss" class="hud-autobet-select"><option value="2">2%</option><option value="5">5%</option><option value="10">10%</option></select>
+                            <span>Bets/day</span>
+                            <input id="hudRiskDailyCap" type="number" min="1" max="5000" value="100" style="width: 48px; background: #0F172A; color: #38BDF8; border: 1px solid #1E3A5F; border-radius: 4px; font-size: 10px;" />
+                        </div>
+                        <div id="hudRiskStatus" style="font-size: 9px; color: #38BDF8; line-height: 1.4;"></div>
+                        <div style="font-size: 9px; line-height: 1.4; color: #94A3B8;">
+                            <div id="hudVoteDecision" style="font-weight: bold; color: #E2E8F0;"></div>
+                            <div id="hudVotes"></div>
+                        </div>
+                        <div style="display: flex; gap: 6px; align-items: baseline; font-size: 9px; color: #A78BFA; line-height: 1.4;">
+                            <span id="hudPaperReport" style="flex: 1;"></span>
+                            <button id="hudPaperReset" type="button" style="background: none; border: 1px solid #334155; border-radius: 4px; color: #94A3B8; font-size: 9px; cursor: pointer;">Reset</button>
                         </div>
                         <button class="hud-autobet-btn hud-autobet-start" id="btnToggleAutoBet">
                             ▶ START AUTO-BET
@@ -966,7 +906,12 @@
 
         if (selMartingale) {
             selMartingale.onchange = (e) => {
+                if (e.target.value !== 'FLAT' && !window.confirm('Martingale multiplies your stake after every loss, so a losing streak empties the session much faster. Turn it on?')) {
+                    e.target.value = autoBetMartingale;
+                    return;
+                }
                 autoBetMartingale = e.target.value;
+                martingaleOptIn = autoBetMartingale !== 'FLAT';
                 if (!_userOverrodeBaseStake) autoBetStake = calculateStrict7LevelBaseStake();
                 saveAutoBetConfig();
                 updateAutoBetUI();
@@ -999,6 +944,7 @@
             };
         }
 
+        setupRiskControls();
         loadAutoBetConfig();
         updateHudUI(currentPrediction);
             executeHudTick();
@@ -1033,7 +979,7 @@
     let userConfiguredBaseStake = 10;
     let autoBetStake = 10;
     let autoBetMode = 'SIZE'; // '3_NUMBERS', 'SIZE', or 'COMBO'
-    let autoBetMartingale = '2X'; // '2X' (1x, 2x, 4x, 8x, 16x, 32x, 64x), '3X', 'FLAT' (1x)
+    let autoBetMartingale = 'FLAT'; // '2X' (1x, 2x, 4x, 8x, 16x, 32x, 64x), '3X', 'FLAT' (1x)
     let autoBetLevel = 1;
     let maxAutoBetLevel = 7;
     let lastAutoBetPeriod = null;
@@ -1047,6 +993,120 @@
     const PATTERN_LOCK_MIN_CONFIDENCE = 75; // %
     let patternLockConsecutiveHigh = 0; // consecutive rounds with high confidence
     const PATTERN_LOCK_ROUNDS_REQUIRED = 1; // 1 high-confidence round unlocks
+
+    // ------------------------------------------------------------------------
+    // Wallet guard, safer staking & paper mode (rules live in risk.js)
+    // ------------------------------------------------------------------------
+    let paperMode = true; // every page load starts in paper mode
+    let martingaleOptIn = false;
+    let riskCfg = { stakePct: 1, stopLossPct: 5, dailyCap: 100, reservePct: 50 };
+    let riskSession = null;
+    let paperStats = WingoRisk.emptyStats();
+    let dailyBets = { real: { day: '', count: 0 }, paper: { day: '', count: 0 } };
+    let lastSkipLoggedPeriod = null;
+
+    function todayKey() {
+        const d = new Date();
+        return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
+    }
+
+    function currentBalance() {
+        return (liveWalletBalance > 0) ? liveWalletBalance : (scrapeLiveWalletBalance() || 0);
+    }
+
+    function persistRiskData() {
+        if (riskSession) dailyBets[riskSession.paper ? 'paper' : 'real'] = { day: riskSession.day, count: riskSession.betsToday };
+        try {
+            if (isContextValid()) chrome.storage.local.set({ wingo_daily_bets: dailyBets, wingo_paper_stats: paperStats });
+        } catch (e) { }
+    }
+
+    try {
+        if (isContextValid()) {
+            chrome.storage.local.get(['wingo_daily_bets', 'wingo_paper_stats'], (res) => {
+                if (res && res.wingo_daily_bets) dailyBets = { ...dailyBets, ...res.wingo_daily_bets };
+                if (res && res.wingo_paper_stats) paperStats = { ...paperStats, ...res.wingo_paper_stats };
+                updateRiskUI();
+            });
+        }
+    } catch (e) { }
+
+    function checkRisk(cost, period) {
+        return WingoRisk.check(riskSession, { cost, period, balance: currentBalance(), day: todayKey() });
+    }
+
+    function haltAutoBet(reason) {
+        WingoRisk.halt(riskSession, reason);
+        persistRiskData();
+        stopAutoBet();
+        updateAutoBetLog('🛑 Auto-Bet OFF: ' + reason + '. Press START to begin a new session.', '#EF4444');
+        console.warn('[WinGo AutoBet] Halted: ' + reason);
+    }
+
+    function unreadableAfterMs(period) {
+        const secs = { '30s': 30, '1m': 60, '3m': 180, '5m': 300 }[detectDurationFromPeriod(period) || getActiveDuration()] || 60;
+        return (secs + 90) * 1000;
+    }
+
+    function settleRisk(bet, isWin, record) {
+        const units = bet.type === '3_NUMBERS' ? bet.value.length : bet.type === 'COMBO' ? bet.value.numbers.length + (bet.value.size ? 1 : 0) : 1;
+        let returned = 0;
+        if (isWin) returned = WingoRisk.payout(bet, record || (bet.type === 'SIZE' ? { size: bet.value } : {}));
+        if (riskSession) riskSession.pnl += returned;
+        if (bet.paper) WingoRisk.recordPaper(paperStats, bet.unitStake * units, returned);
+        persistRiskData();
+        updateRiskUI();
+    }
+
+    function updateRiskUI() {
+        const set = (id, text) => { const el = document.getElementById(id); if (el && el.textContent !== text) el.textContent = text; };
+        const fields = { hudRiskMode: paperMode ? 'PAPER' : 'REAL', hudRiskStake: String(riskCfg.stakePct), hudRiskStopLoss: String(riskCfg.stopLossPct), hudRiskDailyCap: String(riskCfg.dailyCap) };
+        for (const id in fields) {
+            const el = document.getElementById(id);
+            if (!el) continue;
+            if (document.activeElement !== el) el.value = fields[id];
+            el.disabled = isAutoBetRunning;
+        }
+        const sel = document.getElementById('hudAutoBetMartingale');
+        if (sel) sel.disabled = isAutoBetRunning;
+        const s = riskSession || WingoRisk.createSession({ ...riskCfg, balance: currentBalance(), paper: paperMode, day: todayKey() });
+        const today = dailyBets[paperMode ? 'paper' : 'real'];
+        const used = riskSession ? s.betsToday : (today.day === todayKey() ? today.count : 0);
+        set('hudRiskStatus', s.startBalance > 0
+            ? `Stake ₹${s.baseStake} · Stop -₹${s.stopLoss} · Target +₹${s.takeProfit} · Locked ₹${s.reserve} · Session ${s.pnl < 0 ? '-' : '+'}₹${Math.abs(Math.round(s.pnl))} · Today ${used}/${s.dailyCap}`
+            : 'Waiting for a readable wallet balance');
+        set('hudPaperReport', WingoRisk.report(paperStats));
+        const ind = currentPrediction && currentPrediction.indicators;
+        set('hudVotes', ind
+            ? ind.votes.map(v => `${v.name} ${v.side || '—'}${v.accuracy === null ? '' : ' (' + v.accuracy + '%)'}`).join('  ·  ')
+            : 'Waiting for pattern data');
+        set('hudVoteDecision', ind ? (ind.decision === 'SKIP' ? '⏸ SKIP — indicators disagree' : '▶ ' + ind.decision) : '');
+    }
+
+    function setupRiskControls() {
+        const bind = (id, apply) => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.onchange = () => {
+                if (!isAutoBetRunning) { apply(el.value); saveAutoBetConfig(); }
+                el.blur();
+                autoBetStake = calculateStrict7LevelBaseStake();
+                updateAutoBetUI();
+            };
+        };
+        bind('hudRiskMode', v => { paperMode = v !== 'REAL'; });
+        bind('hudRiskStake', v => { riskCfg.stakePct = Math.min(2, Math.max(1, Number(v) || 1)); });
+        bind('hudRiskStopLoss', v => { riskCfg.stopLossPct = Math.min(20, Math.max(1, Number(v) || 5)); });
+        bind('hudRiskDailyCap', v => { riskCfg.dailyCap = Math.min(5000, Math.max(1, parseInt(v, 10) || 100)); });
+        const reset = document.getElementById('hudPaperReset');
+        if (reset) reset.onclick = () => {
+            if (!window.confirm('Clear the paper-mode report?')) return;
+            paperStats = WingoRisk.emptyStats();
+            persistRiskData();
+            updateRiskUI();
+        };
+        updateRiskUI();
+    }
 
     // Dedicated Paper Prediction Tracking Map (cleanPeriod => { size, confidence, numbers, timestamp })
     const paperPredictionsHistory = new Map();
@@ -1089,7 +1149,9 @@
                     if (res && res.wingo_autobet_config) {
                         const cfg = res.wingo_autobet_config;
                         autoBetMode = cfg.mode || 'SIZE';
-                        autoBetMartingale = cfg.martingale || '2X';
+                        martingaleOptIn = Boolean(cfg.martingaleOptIn);
+                        autoBetMartingale = martingaleOptIn ? (cfg.martingale || 'FLAT') : 'FLAT';
+                        if (cfg.risk) riskCfg = { ...riskCfg, ...cfg.risk, reservePct: 50 };
                         maxAutoBetLevel = 7;
                         if (cfg.baseStake && cfg.baseStake >= 1) {
                             userConfiguredBaseStake = cfg.baseStake;
@@ -1133,6 +1195,8 @@
                         userOverride: _userOverrodeBaseStake,
                         mode: autoBetMode,
                         martingale: autoBetMartingale,
+                        martingaleOptIn,
+                        risk: riskCfg,
                         maxLevel: maxAutoBetLevel
                     }
                 });
@@ -1427,7 +1491,7 @@
         let settledRecord = null;
 
         // 0. ABSOLUTE TOP PRIORITY: Check for on-screen "Congratulations / Bonus" WIN popup!
-        const winPopup = detectOnScreenWinningPopup(betPeriod);
+        const winPopup = lastPlacedAutoBet.paper ? null : detectOnScreenWinningPopup(betPeriod);
         if (winPopup && winPopup.isWin) {
             console.log(`[WinGo AutoBet] 🏆 WIN CONFIRMED via on-screen Congratulations popup for Period ${betPeriod}!`);
             isWin = true;
@@ -1456,6 +1520,16 @@
                 }
                 console.log(`[WinGo AutoBet] 🎯 Official Draw Settle for ${betPeriod}: Drawn ${settledRecord.size} (#${settledRecord.number}) vs Bet ${lastPlacedAutoBet.type}=${JSON.stringify(lastPlacedAutoBet.value)} => ${isWin ? 'WIN' : 'LOSE'}`);
             }
+        }
+
+        // A paper bet can only be settled by the official draw.
+        if (isWin === null && lastPlacedAutoBet.paper) {
+            if (Date.now() - lastPlacedAutoBet.timestamp > unreadableAfterMs(betPeriod)) {
+                paperStats.unresolved++;
+                persistRiskData();
+                lastPlacedAutoBet = null;
+            }
+            return;
         }
 
         // 2. SECONDARY: Check DOM "My history" table for this order
@@ -1506,12 +1580,10 @@
                                 } else if (domOutcome === 'LOSE') {
                                     console.log(`[WinGo AutoBet] ❌ DOM My History confirms LOSS for ${betPeriod}.`);
                                     isWin = false;
-                                } else if (elapsedSinceBet > 25000 || activeBig >= betBig + 2n || isBackground) {
-                                    // ✅ FIX: Extended timeout 15s→25s (30S game needs ~20s for server settle + DOM render)
-                                    // Try one final refresh before resolving as loss
-                                    window.postMessage({ type: '__WINGO_REQ_REFRESH__' }, '*');
-                                    console.warn(`[WinGo AutoBet] Settled record not received for ${betPeriod} after ${Math.round(elapsedSinceBet / 1000)}s. Resolving as LOSS.`);
-                                    isWin = false;
+                                } else if (elapsedSinceBet > unreadableAfterMs(betPeriod)) {
+                                    // Never guess a result: a guessed loss would raise the next real stake.
+                                    haltAutoBet(`could not read the result of round ${betPeriod}. Check My History`);
+                                    return;
                                 } else {
                                     // Give DOM a couple more ticks to render the result
                                     return;
@@ -1532,8 +1604,13 @@
             if (isWin === null) return;
         }
 
+        settleRisk(lastPlacedAutoBet, isWin, settledRecord);
         lastEvaluatedAutoBetPeriod = betPeriod;
         lastPlacedAutoBet = null; // Unblock next bets!
+        if (riskSession) {
+            if (riskSession.pnl >= riskSession.takeProfit) return haltAutoBet(`take-profit reached (+₹${Math.floor(riskSession.pnl)})`);
+            if (riskSession.pnl <= -riskSession.stopLoss) return haltAutoBet(`stop-loss reached (-₹${Math.ceil(-riskSession.pnl)})`);
+        }
         const currentLvl = autoBetLevel;
 
         if (isWin) {
@@ -1596,40 +1673,32 @@
     }
 
     function executeStartAutoBet() {
+        const today = dailyBets[paperMode ? 'paper' : 'real'];
+        const session = WingoRisk.createSession({
+            ...riskCfg, balance: currentBalance(), paper: paperMode, day: todayKey(),
+            betsToday: today.day === todayKey() ? today.count : 0
+        });
+        if (!paperMode) {
+            if (!(session.startBalance > 0)) {
+                updateAutoBetLog('🛑 Cannot start with real money: your wallet balance cannot be read on this page.', '#EF4444');
+                return;
+            }
+            if (!window.confirm(`Start auto-bet with REAL MONEY?\n\nStake per bet: ₹${session.baseStake}\nStops at a loss of: ₹${session.stopLoss}\nStops at a profit of: ₹${session.takeProfit}\nNever touches: ₹${session.reserve}\nMax bets today: ${session.dailyCap}`)) return;
+        }
+        riskSession = session;
         isAutoBetRunning = true;
         isExecutingBet = false;
         // User explicitly started auto-bet: ALWAYS start fresh at Level 1!
         autoBetLevel = 1;
         isAutoBetSafeMode = false;
         safeModePaperWins = 0;
-        _userOverrodeBaseStake = false; // Reset override so wallet auto-computes fresh
+        lastPlacedAutoBet = null;
         autoBetStake = calculateStrict7LevelBaseStake();
         saveAutoBetLevelState();
         updateAutoBetUI();
-        const mult = getLevelMultiplier(1, autoBetMartingale);
-
-        // 💰 Show fund split info on start
-        const wallet = (liveWalletBalance > 0) ? liveWalletBalance : 0;
-        if (wallet > 0) {
-            const bFund = Math.floor(wallet * 0.70);
-            const rFund = Math.floor(wallet * 0.30);
-            const feasibility = checkWalletFeasibility();
-            // ✅ FIX: Never hard-stop — show warning but keep running
-            if (feasibility.warning) {
-                updateAutoBetLog(`⚠️ LOW WALLET (₹${Math.floor(wallet)}) — Reduced to safe mode: ₹1 flat bets. Top up for full Martingale!`, '#F59E0B');
-                autoBetStake = 1; // Floor to ₹1
-            }
-            if (feasibility.reduceLevelTo) {
-                autoBetLevel = feasibility.reduceLevelTo;
-                autoBetStake = 1;
-                updateAutoBetLog(`⚠️ Wallet low — reset to LVL 1 at ₹1. Continuing...`, '#F59E0B');
-            }
-            const activeLevels = (typeof _activeMartingaleLevels !== 'undefined') ? _activeMartingaleLevels : 7;
-            updateAutoBetLog(`▶ Started | 💰Wallet:₹${Math.floor(wallet)} | 🎯Bet Fund:₹${bFund} | 🛡️Safe Fund:₹${rFund} | Base:₹${autoBetStake} | Levels:${activeLevels}`, '#34D399');
-        } else {
-            updateAutoBetLog(`▶ Auto-Bet ACTIVE (LVL 1 • ${mult}x). Waiting for next round...`, '#34D399');
-        }
-        console.log(`[WinGo AutoBet] ▶ Auto-Betting Activated by User at Level 1 (${mult}x). Base Stake: ₹${autoBetStake}`);
+        updateAutoBetLog(paperMode
+            ? '▶ Paper mode running: tracking live rounds, no money will be placed.'
+            : `▶ Real-money session started. Stake ₹${autoBetStake}, stop-loss ₹${session.stopLoss}.`, '#34D399');
 
         // Activate silent keep-alive audio: guarantees Chrome treats this tab as active media!
         startKeepAliveAudio();
@@ -1642,6 +1711,7 @@
     }
 
     function stopAutoBet() {
+        riskSession = null;
         isAutoBetRunning = false;
         isExecutingBet = false;
         autoBetLevel = 1;
@@ -1670,6 +1740,7 @@
     }
 
     function updateAutoBetUI() {
+        updateRiskUI();
         const btn = document.getElementById('btnToggleAutoBet');
         const badge = document.getElementById('hudAutoBetStatus');
         const levelBadge = document.getElementById('hudAutoBetLevelBadge');
@@ -2611,8 +2682,11 @@
             return false;
         }
 
-        // Deep trigger click across target element, leaf text nodes, and coordinates
-        triggerDeepClick(confirmBtn);
+        // Exactly one click: every click event on this button may place a bet.
+        // Target the innermost element so handlers on it or on any ancestor both receive it.
+        let clickTarget = confirmBtn;
+        while (clickTarget.children.length === 1) clickTarget = clickTarget.children[0];
+        clickTarget.click();
 
         // Wait up to 3500ms for bet to process on server & popup to unmount
         const startTime = Date.now();
@@ -2689,6 +2763,17 @@
     }
 
     async function placeSingleBet(type, value, multiplier = 1) {
+        if (paperMode || !isAutoBetRunning || !riskSession || riskSession.paper) {
+            return { ok: false, error: 'Real betting is not active' };
+        }
+        const session = riskSession;
+        const cost = autoBetStake * multiplier;
+        const period = lastAutoBetPeriod;
+        const gate = checkRisk(cost, period);
+        if (!gate.ok) {
+            haltAutoBet(gate.reason);
+            return { ok: false, error: gate.reason };
+        }
         // 1. Only close if a modal is ALREADY visibly open on screen (preventing 300ms onClearBet reset race)
         if (getVisibleBettingPopup()) {
             closeStaleModal();
@@ -2785,6 +2870,20 @@
         await selectStakeChip(autoBetStake, multiplier, popup);
         await fastDelay(180);
 
+        // Last look before money moves: still the same session, and the popup shows the amount we approved.
+        if (riskSession !== session || !isAutoBetRunning) {
+            closeStaleModal();
+            return { ok: false, error: 'Auto-Bet was stopped' };
+        }
+        const confirmText = findConfirmButton(popup)?.textContent || '';
+        const shown = confirmText.match(/₹\s*([\d,]+(?:\.\d+)?)/);
+        if (!shown || Math.abs(parseFloat(shown[1].replace(/,/g, '')) - cost) > 0.5) {
+            closeStaleModal();
+            const why = shown ? `bet popup shows ₹${shown[1]} but the stake should be ₹${cost}` : 'the bet amount in the popup cannot be read';
+            haltAutoBet(why);
+            return { ok: false, error: why };
+        }
+
         // 6. Click Confirm Bet Button (with retry & toast detection)
         let confirmed = await clickConfirmButton(popup);
         if (!confirmed) {
@@ -2792,6 +2891,8 @@
             closeStaleModal();
             return { ok: false, error: 'Could not confirm in popup' };
         }
+        WingoRisk.commit(session, cost, period);
+        persistRiskData();
 
         // 7. Wait for popup and success animation to cleanly close
         await waitForPopupToClose(1800);
@@ -2946,6 +3047,31 @@
             if (autoBetMode === '3_NUMBERS') totalNeeded = unitStake * Math.max(1, uniqueNumbers.length);
             else if (autoBetMode === 'COMBO') totalNeeded = unitStake * (1 + Math.max(1, uniqueNumbers.length));
 
+            // Approve the whole round before the first click, so a multi-ball bet is never cut in half.
+            const roundGate = checkRisk(totalNeeded, cleanPeriod);
+            if (!roundGate.ok) {
+                haltAutoBet(roundGate.reason);
+                return;
+            }
+            if (paperMode) {
+                WingoRisk.commit(riskSession, totalNeeded, cleanPeriod);
+                lastPlacedAutoBet = {
+                    paper: true,
+                    period: cleanPeriod,
+                    type: autoBetMode,
+                    value: autoBetMode === 'SIZE' ? pred.size : autoBetMode === 'COMBO' ? { size: pred.size, numbers: uniqueNumbers } : uniqueNumbers,
+                    level: autoBetLevel,
+                    multiplier: mult,
+                    unitStake: unitStake,
+                    totalStake: totalNeeded,
+                    timestamp: Date.now()
+                };
+                persistRiskData();
+                updateAutoBetUI();
+                updateAutoBetLog(`🧪 Paper bet: ₹${totalNeeded} on ${autoBetMode === '3_NUMBERS' ? uniqueNumbers.join(', ') : pred.size} (...${cleanPeriod.slice(-5)}). Nothing placed.`, '#A78BFA');
+                return;
+            }
+
             const curBal = (liveWalletBalance > 0) ? liveWalletBalance : scrapeLiveWalletBalance();
             if (curBal && curBal > 0 && totalNeeded > curBal) {
                 console.warn(`[WinGo AutoBet] ⚠️ Wallet balance (₹${curBal}) insufficient for LVL ${autoBetLevel} (requires ₹${totalNeeded}). Resetting to Level 1!`);
@@ -2973,6 +3099,7 @@
                 // BET ON ALL 3 LUCKY NUMBERS SEQUENTIALLY
                 updateAutoBetLog(`⚡ [LVL ${autoBetLevel} • ${mult}x] Betting ₹${unitStake} each on [${uniqueNumbers.join(', ')}]...`, '#F59E0B');
                 let placedCount = 0;
+                const placedNumbers = [];
                 let lastNumErr = '';
 
                 for (let i = 0; i < uniqueNumbers.length; i++) {
@@ -2981,6 +3108,7 @@
                     const res = await placeSingleBet('NUMBER', num, mult);
                     if (res && res.ok) {
                         placedCount++;
+                        placedNumbers.push(num);
                     } else if (res && res.error) {
                         lastNumErr = `Ball ${num}: ${res.error}`;
                     }
@@ -2995,7 +3123,7 @@
                     lastPlacedAutoBet = {
                         period: cleanPeriod,
                         type: '3_NUMBERS',
-                        value: uniqueNumbers,
+                        value: placedNumbers,
                         level: autoBetLevel,
                         multiplier: mult,
                         baseStake: autoBetStake,
@@ -3016,10 +3144,11 @@
                 await fastDelay(850);
 
                 let placedAny = (sizeRes && sizeRes.ok);
+                const placedNumbers = [];
                 for (let i = 0; i < uniqueNumbers.length; i++) {
                     const num = uniqueNumbers[i];
                     const numRes = await placeSingleBet('NUMBER', num, mult);
-                    if (numRes && numRes.ok) placedAny = true;
+                    if (numRes && numRes.ok) { placedAny = true; placedNumbers.push(num); }
                     await fastDelay(850);
                 }
 
@@ -3027,7 +3156,7 @@
                     lastPlacedAutoBet = {
                         period: cleanPeriod,
                         type: 'COMBO',
-                        value: { size: pred.size, numbers: uniqueNumbers },
+                        value: { size: sizeRes && sizeRes.ok ? pred.size : null, numbers: placedNumbers },
                         level: autoBetLevel,
                         multiplier: mult,
                         baseStake: autoBetStake,
@@ -3162,38 +3291,13 @@
                 const pendingPeriod = String(lastPlacedAutoBet.period).replace(/\D/g, '');
                 const elapsedSinceBet = Date.now() - (lastPlacedAutoBet.timestamp || 0);
                 const dur2 = detectDurationFromPeriod(pendingPeriod) || getActiveDuration();
-                // Max wait window before resolving: 35s on 30s, 65s on 1m
-                const maxWaitMs = (dur2 === '30s') ? 35000 : (dur2 === '1m') ? 65000 : 180000;
-                if (elapsedSinceBet < maxWaitMs) {
+                if (elapsedSinceBet < unreadableAfterMs(pendingPeriod)) {
                     updateAutoBetLog(`⏳ Waiting for round ...${pendingPeriod.slice(-5)} result before next bet...`, '#94A3B8');
                     return; // ⛔ HOLD — don't bet until last round is settled!
                 }
-                // Timeout expired — resolve as LOSS before clearing so level ALWAYS escalates!
-                // NEVER place next bet at the SAME level if previous round was not confirmed a WIN!
-                console.warn(`[WinGo AutoBet] ⚠️ Timeout expired for pending round ${pendingPeriod}. Resolving as LOSS to escalate level.`);
-                const prevLvl = autoBetLevel;
-                if (autoBetLevel < maxAutoBetLevel) {
-                    autoBetLevel++;
-                    const nextMult = getLevelMultiplier(autoBetLevel, autoBetMartingale);
-                    if (prevLvl === 3 || prevLvl === 4) {
-                        isAutoBetSafeMode = true;
-                        safeModePaperWins = 0;
-                        safeModeLastTestedPeriod = null;
-                        updateAutoBetLog(`🛡️ LVL ${prevLvl} Lost (timeout). Safe Mode: Pausing until 1 AI Win before LVL ${autoBetLevel}`, '#38BDF8');
-                    } else {
-                        updateAutoBetLog(`❌ Round ...${pendingPeriod.slice(-5)} Lost (timeout). Escalating to LVL ${autoBetLevel} (${nextMult}x)`, '#F59E0B');
-                    }
-                } else {
-                    autoBetLevel = 1;
-                    isAutoBetSafeMode = false;
-                    safeModePaperWins = 0;
-                    safeModeLastTestedPeriod = null;
-                    autoBetStake = calculateStrict7LevelBaseStake();
-                }
-                lastEvaluatedAutoBetPeriod = pendingPeriod;
-                lastPlacedAutoBet = null;
-                saveAutoBetLevelState();
-                updateAutoBetUI();
+                if (lastPlacedAutoBet.paper) return; // evaluateAutoBetOutcome drops it as unread
+                haltAutoBet(`could not read the result of round ${pendingPeriod}. Check My History`);
+                return;
             }
 
             syncAutoBetLevelWithHistory();
@@ -3245,6 +3349,14 @@
                 patternLockConsecutiveHigh = 0;
                 updateAutoBetLog('Lock: conf ' + predConf + '% < ' + PATTERN_LOCK_MIN_CONFIDENCE + '% — holding', '#F59E0B');
                 console.log('[WinGo AutoBet] Pattern Lock: conf=' + predConf);
+                return;
+            }
+            // Pattern indicators disagree (or did not run): sit this round out.
+            if (currentPrediction.skip !== false) {
+                if (lastSkipLoggedPeriod !== cleanPeriod) {
+                    lastSkipLoggedPeriod = cleanPeriod;
+                    updateAutoBetLog('⏸ SKIP ...' + cleanPeriod.slice(-5) + ': pattern indicators disagree', '#94A3B8');
+                }
                 return;
             }
             patternLockConsecutiveHigh = Math.min(patternLockConsecutiveHigh + 1, 10);

@@ -521,6 +521,66 @@
       return null;
     }
 
+    // ── Pattern indicators: each votes BIG / SMALL / null, weighted by its recent hit rate ──
+    const VOTE_MIN_HISTORY = 10,
+      VOTE_SCORE_WINDOW = 30,
+      VOTE_MIN_MARGIN = 0.2;
+    const otherSide = side => side === 'BIG' ? 'SMALL' : 'BIG';
+    const sideFromStat = stat => stat.samples < STAT_MIN_SAMPLES || stat.pBig === 0.5 ? null :
+      stat.pBig > 0.5 ? 'BIG' : 'SMALL';
+    const PATTERN_INDICATORS = [
+      ['Trap', s => sideFromStat(estimateNextBig(s, i => getTrapKey(s, i)))],
+      ['Markov', s => s.length < 3 ? null : sideFromStat(estimateNextBig(s, i => i + 2 <= s.length ? s[i] + s[i + 1] :
+        null))],
+      ['Momentum', s =>
+      {
+        let sum = 0,
+          w = 1;
+        for (const side of s.slice(0, 20)) sum += side === 'BIG' ? w : -w, w *= MOMENTUM_DECAY;
+        return Math.abs(sum) < 0.75 ? null : sum > 0 ? 'BIG' : 'SMALL';
+      }],
+      ['Streak', s => s.length >= 3 && s[0] === s[1] && s[1] === s[2] ? s[0] : null],
+      ['Zigzag', s => s.length >= 3 && s[0] !== s[1] && s[1] !== s[2] ? otherSide(s[0]) : null]
+    ];
+
+    function getPatternVotes(sides)
+    {
+      let score = 0,
+        totalWeight = 0,
+        voters = 0;
+      const votes = PATTERN_INDICATORS.map(([name, predict]) =>
+      {
+        let calls = 0,
+          hits = 0;
+        for (let i = 1; i <= VOTE_SCORE_WINDOW && i < sides.length; i++)
+        {
+          const call = predict(sides.slice(i));
+          if (!call) continue;
+          calls++;
+          if (call === sides[i - 1]) hits++;
+        }
+        const rate = (hits + 1) / (calls + 2),
+          side = predict(sides);
+        if (side)
+        {
+          // An indicator that has been no better than a coin flip gets only a token weight.
+          const weight = Math.max(0.02, rate - 0.5);
+          score += side === 'BIG' ? weight : -weight, totalWeight += weight, voters++;
+        }
+        return {
+          'name': name,
+          'side': side,
+          'accuracy': calls ? Math.round(100 * hits / calls) : null
+        };
+      });
+      const margin = totalWeight ? Math.abs(score) / totalWeight : 0,
+        decided = sides.length >= VOTE_MIN_HISTORY && voters > 0 && totalWeight >= 0.1 && margin >= VOTE_MIN_MARGIN;
+      return {
+        'votes': votes,
+        'decision': decided ? score > 0 ? 'BIG' : 'SMALL' : 'SKIP'
+      };
+    }
+
     // Digits of the chosen side, most frequent first; ties go to the most recently seen.
     function rankNumbersForSide(history, size)
     {
@@ -579,9 +639,12 @@
       }
       // Confidence stays tied to the classic pattern above (content.js gates auto-bet on it);
       // only the side and the reason are replaced when the statistics have a call.
-      const signal = getStatisticalSignal(validHistory.map(item => item.size)
-        .filter(Boolean));
+      const sides = validHistory.map(item => item.size)
+        .filter(Boolean),
+        signal = getStatisticalSignal(sides),
+        indicators = getPatternVotes(sides);
       signal && (str4 = signal.size, strategyName2 = signal.reason);
+      indicators.decision !== 'SKIP' && (str4 = indicators.decision);
       p3 >= 2 && validHistory.length > 0 && (num6 = Math.min(95, num6 + 8));
       const top3Numbers = rankNumbersForSide(validHistory, str4);
       num7 = top3Numbers[0];
@@ -600,6 +663,8 @@
         'logicType': strategyName2,
         'level': (p3 || 0) + 1,
         'isLocked': false,
+        'indicators': indicators,
+        'skip': indicators.decision === 'SKIP',
         'timestamp': new Date()
           .toISOString()
       };
@@ -644,6 +709,7 @@
       'deriveColorFromNumber': deriveColorFromNumber,
       'generatePrediction': generatePrediction,
       'getAutonomousSmartAiFallback': getAutonomousSmartAiFallback,
+      'getPatternVotes': getPatternVotes,
       'evaluateOutcome': evaluateOutcome,
       'learnSettledRound': learnSettledRound
     };
