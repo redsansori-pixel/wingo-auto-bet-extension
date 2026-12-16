@@ -433,6 +433,107 @@
       }
     }
 
+    // ── Autonomous AI Momentum: statistical side selection ──
+    // All arrays of sides are newest-first; index i describes the state "just after round i settled".
+    const STAT_MIN_SAMPLES = 3,
+      STAT_MIN_PROBABILITY = 0.65,
+      MOMENTUM_DECAY = 0.8,
+      MOMENTUM_MIN_STRENGTH = 0.6,
+      MOMENTUM_MIN_HISTORY = 10;
+
+    // Names the trap the board was in at index i, so identical situations can be compared.
+    function getTrapKey(sides, i)
+    {
+      let run = 1;
+      while (i + run < sides.length && sides[i + run] === sides[i]) run++;
+      let prevRun = 0;
+      for (let j = i + run; j < sides.length && sides[j] === sides[i + run]; j++) prevRun++;
+      if (run === 1 && prevRun === 1)
+      {
+        let zig = 2;
+        while (i + zig < sides.length && sides[i + zig] !== sides[i + zig - 1]) zig++;
+        return 'Zigzag ' + Math.min(zig, 5) + 'x';
+      }
+      return 'Run ' + Math.min(run, 5) + ' after ' + Math.min(prevRun, 3);
+    }
+
+    // Laplace-smoothed probability that the next round is BIG, over past rounds matching keyAt(i) === keyAt(0).
+    function estimateNextBig(sides, keyAt)
+    {
+      const key = keyAt(0);
+      let samples = 0,
+        big = 0;
+      for (let i = 1; i < sides.length; i++)
+      {
+        if (keyAt(i) !== key) continue;
+        samples++;
+        if (sides[i - 1] === 'BIG') big++;
+      }
+      return {
+        'key': key,
+        'samples': samples,
+        'pBig': (big + 1) / (samples + 2)
+      };
+    }
+
+    // Returns { size, reason } when the history supports a call, otherwise null (classic rules decide).
+    function getStatisticalSignal(sides)
+    {
+      const decide = (stat, label) =>
+      {
+        const p = Math.max(stat.pBig, 1 - stat.pBig);
+        if (stat.samples < STAT_MIN_SAMPLES || p < STAT_MIN_PROBABILITY) return null;
+        const size = stat.pBig > 0.5 ? 'BIG' : 'SMALL';
+        return {
+          'size': size,
+          'reason': label + ' [' + stat.samples + ' samples, ' + Math.round(p * 100) + '% ' + size + ']'
+        };
+      };
+      const trap = estimateNextBig(sides, i => getTrapKey(sides, i)),
+        trapCall = decide(trap, 'Autonomous 🎯 Trap Stats: ' + trap.key);
+      if (trapCall) return trapCall;
+      for (let order = 3; order >= 2; order--)
+      {
+        if (sides.length <= order) continue;
+        const call = decide(estimateNextBig(sides, i => i + order <= sides.length ? sides.slice(i, i + order)
+          .join() : null), 'Autonomous 🧮 Markov-' + order);
+        if (call) return call;
+      }
+      if (sides.length >= MOMENTUM_MIN_HISTORY)
+      {
+        let sum = 0,
+          total = 0,
+          w = 1;
+        for (const side of sides)
+        {
+          sum += side === 'BIG' ? w : -w, total += w, w *= MOMENTUM_DECAY;
+        }
+        const m = sum / total;
+        if (Math.abs(m) >= MOMENTUM_MIN_STRENGTH)
+        {
+          const size = m > 0 ? 'BIG' : 'SMALL';
+          return {
+            'size': size,
+            'reason': 'Autonomous 📈 AI Momentum [' + Math.round(Math.abs(m) * 100) + '% ' + size + ']'
+          };
+        }
+      }
+      return null;
+    }
+
+    // Digits of the chosen side, most frequent first; ties go to the most recently seen.
+    function rankNumbersForSide(history, size)
+    {
+      const pool = size === 'BIG' ? [7, 8, 6, 9, 5] : [2, 3, 1, 4, 0],
+        score = new Map(pool.map(n => [n, 0]));
+      history.forEach((item, i) =>
+      {
+        if (score.has(item.number)) score.set(item.number, score.get(item.number) + 1 + 1 / (i + 2) / 1000);
+      });
+      return pool.sort((a, b) => score.get(b) - score.get(a))
+        .slice(0, 3);
+    }
+
     function getAutonomousSmartAiFallback(p16, p24, p3)
     {
       const validHistory = getValidHistory(p24);
@@ -476,10 +577,15 @@
           }
         }
       }
+      // Confidence stays tied to the classic pattern above (content.js gates auto-bet on it);
+      // only the side and the reason are replaced when the statistics have a call.
+      const signal = getStatisticalSignal(validHistory.map(item => item.size)
+        .filter(Boolean));
+      signal && (str4 = signal.size, strategyName2 = signal.reason);
       p3 >= 2 && validHistory.length > 0 && (num6 = Math.min(95, num6 + 8));
-      str4 === 'BIG' ? num7 = Math.random() > 0.5 ? 7 : 8 : num7 = Math.random() > 0.5 ? 2 : 3;
-      const colorResult = deriveColorFromNumber(num7),
-        top3Numbers = str4 === 'BIG' ? [num7, 6, 9] : [num7, 1, 4];
+      const top3Numbers = rankNumbersForSide(validHistory, str4);
+      num7 = top3Numbers[0];
+      const colorResult = deriveColorFromNumber(num7);
       return {
         'period': p16,
         'size': str4,
