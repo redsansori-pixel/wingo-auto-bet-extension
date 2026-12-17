@@ -1765,9 +1765,11 @@
 
         if (baseAmountEl) {
             if (liveWalletBalance > 0) {
-                // ✅ FIX: use 70% betting fund (matches updated wallet manager)
-                const bFund = Math.floor(liveWalletBalance * 0.70);
-                const rFund = Math.floor(liveWalletBalance * 0.30);
+                // Mirror the reserve WingoRisk actually enforces (riskSession.reserve when a
+                // session exists, else derived from riskCfg.reservePct) instead of a hardcoded split.
+                const reservePct = Math.min(95, Math.max(0, Number(riskCfg.reservePct) || 50));
+                const rFund = riskSession ? riskSession.reserve : Math.floor(liveWalletBalance * reservePct / 100);
+                const bFund = Math.max(0, Math.floor(liveWalletBalance) - rFund);
                 const activeLvls = (typeof _activeMartingaleLevels !== 'undefined') ? _activeMartingaleLevels : 7;
                 baseAmountEl.textContent = `₹${autoBetStake}/bet | 🎯Bet:₹${bFund} 🛡️Safe:₹${rFund} | ${activeLvls}L`;
                 // ✅ FIX: color based on _walletTooLow flag instead of calling feasibility (avoids re-trigger)
