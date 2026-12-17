@@ -191,12 +191,18 @@
               'colorFormatted': streak22
             };
           },
-          streak23 = Array.isArray(record.top3Numbers) && record.top3Numbers.length >= 3 ? record.top3Numbers : Array
+          streak23 = record.fromServer ? (record.top3Numbers || []) : Array.isArray(record.top3Numbers) && record.top3Numbers.length >= 3 ? record.top3Numbers : Array
           .isArray(record.allNumbers) && record.allNumbers.length >= 3 ? record.allNumbers.slice(0, 3) : [record
             .number !== -1 ? record.number : streak17 ? 8 : 2, streak17 ? 7 : 3, streak17 ? 9 : 1
           ],
           mapped = streak23.map(streak24 => typeof streak24 === 'object' && streak24 !== null ? streak24 : streak18(
             streak24));
+        [1, 2, 3].slice(mapped.length).forEach(slot =>
+        {
+          const ball = streak9['ballPick' + slot], label = streak9['colorPick' + slot];
+          if (ball) ball.textContent = '–', ball.className = 'ball ball-xl ball-muted';
+          if (label) label.textContent = '-';
+        });
         if (streak9.ballPick1 && mapped[0])
         {
           streak9.ballPick1.textContent = mapped[0].number, streak9.ballPick1.className = 'ball ball-xl '.concat(mapped[
@@ -249,6 +255,10 @@
         streak9.txtWinRate.textContent = ''.concat(streak26.winRate || 0, '%'), streak9.txtWinsLosses.textContent = ''
           .concat(streak26.wins || 0, 'W / ')
           .concat(streak26.losses || 0, 'L');
+        const srcText = [['Server', streak26.server], ['Local', streak26.local]]
+          .filter(([, s]) => s)
+          .map(([label, s]) => label + ' ' + s.wins + 'W/' + s.losses + 'L');
+        if (srcText.length) streak9.txtWinsLosses.textContent += ' (' + srcText.join(' · ') + ')';
         const streak27 = streak26.currentStreak || 0;
         streak9.txtCurrentStreak.textContent = streak27 > 0 ? '+'.concat(streak27, 'W') : streak27 < 0 ? ''.concat(
             streak27, 'L') : '0', streak9.txtCurrentStreak.className = streak27 > 0 ? 'stat-number text-accent' :
@@ -296,41 +306,6 @@
       var _popApiPending = false;
       var _popApiLast    = 0;
       var _popApiStatus  = 'idle'; // 'idle'|'loading'|'ok'|'error'
-
-      function popRequestApi(history, period, targetId) {
-          var now = Date.now();
-          if (_popApiPending && (now - _popApiLast) < 12000) return;
-          if (!_popApiPending && (now - _popApiLast) < 4000) return; // 4s throttle
-          _popApiPending = true;
-          _popApiStatus  = 'loading';
-          _popApiLast    = now;
-          var _t = setTimeout(function() {
-              if (_popApiPending) { _popApiPending = false; _popApiStatus = 'error'; }
-          }, 10000);
-          try {
-              chrome.runtime.sendMessage({
-                  action: 'API_PREDICT',
-                  payload: {
-                      history:  (history||[]).slice(0,50).map(function(h){
-                          return {period:h.period,number:h.number,size:h.size,color:h.color};
-                      }),
-                      gameType: 'wingo',
-                      period:   period   || '30s',
-                      targetId: targetId || ''
-                  }
-              }, function(resp) {
-                  clearTimeout(_t);
-                  _popApiPending = false;
-                  if (chrome.runtime.lastError) { _popApiStatus = 'error'; return; }
-                  if (resp && resp.success && resp.prediction) {
-                      _popApiPred   = resp.prediction;
-                      _popApiStatus = 'ok';
-                  } else {
-                      _popApiStatus = 'error';
-                  }
-              });
-          } catch(e) { clearTimeout(_t); _popApiPending = false; _popApiStatus = 'error'; }
-      }
 
       // \u2500\u2500 Layer 0: helpers \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
       function brainGetSizes(history) {
@@ -729,11 +704,6 @@
           if (!Array.isArray(history) || history.length < 3)
               return { nextSize: null, confidence: 0, candidates: [], patternName: 'LOADING', patternPos: '', strategyText: 'Collecting data...', status: 'FORMING' };
 
-          // \u2500\u2500 Trigger server API fetch (async) \u2500\u2500
-          var _dur2    = (val && val.activeDuration) ? val.activeDuration : '30s';
-          var _tid2    = (history[0] && history[0].period) ? String(history[0].period) : '';
-          popRequestApi(history, _dur2, _tid2);
-
           var sizes = brainGetSizes(history);
           var raw   = brainDetectPattern(sizes);
 
@@ -849,7 +819,7 @@
           // PRIMARY: background state prediction
           var bgPred = val && val.currentPrediction;
           var bgSize = bgPred && (bgPred.size === 'BIG' || bgPred.size === 'SMALL') ? bgPred.size : null;
-          var bgConf = bgPred && bgPred.confidence >= 55 ? bgPred.confidence : null;
+          var bgConf = bgPred && (bgPred.fromServer || bgPred.confidence >= 55) ? bgPred.confidence : null;
 
           if (bgSize && bgConf) {
               var isBig = (bgSize === 'BIG');
@@ -859,8 +829,8 @@
               if (confVal) confVal.textContent = bgConf + '%';
               if (confBar) { confBar.style.width = bgConf + '%'; confBar.style.background = isBig ? '#818CF8' : '#34D399'; }
               var stratEl = el('txtStrategyName'), logicEl = el('txtLogicDescription');
-              if (stratEl) stratEl.textContent = '🧠 Smart AI Adaptive Brain v2.0 (Autonomous)';
-              var _srcBadge = bgPred.serverFused ? '🌐 SERVER AI ✓ FUSED' : bgPred.fromServer ? '🌐 SERVER AI' : '🧠 LOCAL AI';
+              if (stratEl) stratEl.textContent = bgPred.fromServer ? '🌐 ' + (bgPred.strategyName || 'Server AI Prediction') : '🧠 Smart AI Adaptive Brain v2.0 (Autonomous)';
+              var _srcBadge = bgPred.fromServer ? '🌐 SERVER AI' : '🧠 LOCAL AI';
               var _pgLvl = (val && val.liveGate) ? (val.liveGate.level || 'PAPER') : 'PAPER';
               if (logicEl) logicEl.textContent = '[' + _pgLvl + '] ' + _srcBadge + ' · ' + (bgPred.logicType || bgPred.strategyName || 'Smart AI Adaptive Brain') + ' · ' + bgConf + '%';
               var pgEl = el('popupPaperStatus');
@@ -884,17 +854,24 @@
                   else if ([1,3,7,9].indexOf(n) !== -1) { cls = 'ball-green'; col = 'Green'; }
                   return { number: n, ballClass: cls, colorFormatted: col };
               };
-              var top3bg = Array.isArray(bgPred.top3Numbers) && bgPred.top3Numbers.length >= 3 ? bgPred.top3Numbers : null;
+              var top3bg = Array.isArray(bgPred.top3Numbers) && (bgPred.fromServer || bgPred.top3Numbers.length >= 3) ? bgPred.top3Numbers : null;
               if (top3bg) {
                   var ballIds2=['ballPick1','ballPick2','ballPick3'], colorIds2=['colorPick1','colorPick2','colorPick3'], probIds2=['probPick1','probPick2','probPick3'];
-                  var rankLbls2=['SURE SHOT','TRAIL 2','TRAIL 3'], probs2=[65,22,13];
+                  var rankLbls2=['TOP 1','TOP 2','TOP 3'];
                   for (var r2=0; r2<3; r2++) {
-                      var bi2=el(ballIds2[r2]), ci2=el(colorIds2[r2]), pi2=el(probIds2[r2]), inf2=ballFn(top3bg[r2]);
+                      var bi2=el(ballIds2[r2]), ci2=el(colorIds2[r2]), pi2=el(probIds2[r2]);
+                      if (r2 >= top3bg.length) {
+                          if (bi2) { bi2.textContent='–'; bi2.className='ball ball-xl ball-muted'; bi2.style.boxShadow=''; }
+                          if (ci2) ci2.textContent='-';
+                          if (pi2) pi2.textContent='';
+                          continue;
+                      }
+                      var inf2=ballFn(top3bg[r2]);
                       if (bi2) { bi2.textContent=inf2.number; bi2.className='ball ball-xl '+inf2.ballClass; bi2.style.boxShadow=r2===0?'0 0 10px 3px rgba(16,185,129,0.6)':''; }
                       if (ci2) ci2.textContent=inf2.colorFormatted;
-                      if (pi2) pi2.textContent=rankLbls2[r2]+' · '+probs2[r2]+'%';
+                      if (pi2) pi2.textContent=rankLbls2[r2];
                   }
-                  var inf0=ballFn(top3bg[0]), colorEl0=el('txtPredictedColor');
+                  var inf0=top3bg.length ? ballFn(top3bg[0]) : {colorFormatted:'—'}, colorEl0=el('txtPredictedColor');
                   if (colorEl0) { colorEl0.textContent=inf0.colorFormatted; var cc0=inf0.colorFormatted.toLowerCase(); colorEl0.className='color-badge '+(cc0.includes('violet')?'color-violet':cc0.includes('green')?'color-green':'color-red'); }
               }
               return;

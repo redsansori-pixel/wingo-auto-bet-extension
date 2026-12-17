@@ -149,83 +149,142 @@ async function _bootstrapKey(deviceId) {
   return null;
 }
 
-// Fuse a server prediction into state.currentPrediction then rebroadcast.
-// Called async after every local prediction so both popup and HUD receive
-// the same server-enhanced result.
-async function _mergeServerPrediction(period, history, duration) {
-  try {
-    const cfg = await chrome.storage.local.get(['wingoPredApiKey', 'wingoPredDeviceId']);
-    let devId = cfg.wingoPredDeviceId;
-    if (!devId) { devId = generateDeviceId(); await chrome.storage.local.set({ wingoPredDeviceId: devId }); }
-    let key = cfg.wingoPredApiKey;
-    if (!key) {
-      key = await _bootstrapKey(devId);
-      if (!key) key = 'ext-' + devId.slice(6, 22);
-      await chrome.storage.local.set({ wingoPredApiKey: key });
-    }
-    const doFetch = async (k) => {
-      const ts = Math.floor(Date.now() / 60000);
-      const sig = await _signCall(devId, ts);
-      const ctrl = new AbortController();
-      const tid = setTimeout(() => ctrl.abort(), 7000);
-      const res = await fetch('https://server.wingoaibot.com/api/v1/extension/predict', {
+// ── Server prediction source ──────────────────────────────────────────────
+// One request per duration + target period + latest settled round, shared by
+// every caller. Failures are remembered briefly so the 1s ticks don't hammer
+// the server, then retried.
+const SERVER_RETRY_MS = 5000;
+const _serverCache = new Map();
+
+async function _requestServerPrediction(period, history, duration) {
+  const cfg = await chrome.storage.local.get(['wingoPredApiKey', 'wingoPredDeviceId']);
+  let devId = cfg.wingoPredDeviceId;
+  if (!devId) { devId = generateDeviceId(); await chrome.storage.local.set({ wingoPredDeviceId: devId }); }
+  let key = cfg.wingoPredApiKey;
+  if (!key) {
+    key = await _bootstrapKey(devId);
+    if (!key) key = 'ext-' + devId.slice(6, 22);
+    await chrome.storage.local.set({ wingoPredApiKey: key });
+  }
+  const doFetch = async (k) => {
+    const ts = Math.floor(Date.now() / 60000);
+    const sig = await _signCall(devId, ts);
+    const ctrl = new AbortController();
+    const tid = setTimeout(() => ctrl.abort(), 7000);
+    try {
+      return await fetch('https://server.wingoaibot.com/api/v1/extension/predict', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Client': 'wingo-extension', 'X-Client-Version': '1.1', 'X-Device-Signature': sig, 'Authorization': 'Bearer ' + k },
         signal: ctrl.signal,
         body: JSON.stringify({ apiKey: k, deviceId: devId, gameType: 'wingo', period: duration || '30s', targetId: period, timestamp: ts, signature: sig, history: history.slice(0, 100) })
       });
+    } finally {
       clearTimeout(tid);
-      return res;
-    };
-    let res = await doFetch(key);
-    if (res.status === 401) {
-      await chrome.storage.local.remove(['wingoPredApiKey']);
-      const nk = await _bootstrapKey(devId);
-      key = nk || ('ext-' + devId.slice(6, 22));
-      await chrome.storage.local.set({ wingoPredApiKey: key });
-      res = await doFetch(key);
     }
-    const data = await res.json().catch(() => ({}));
-    const pred = data.prediction || data.data || (data.size ? data : null);
-    if (!pred || (pred.size !== 'BIG' && pred.size !== 'SMALL')) return;
-    if (data.tier) chrome.storage.local.set({ wingoPredServerTier: data.tier });
-
-    // Guard: only merge if still for the same period
-    if (!state.currentPrediction || state.currentPrediction.period !== period) return;
-
-    const srvSize = pred.size;
-    const srvConf = (pred.confidence >= 50 && pred.confidence <= 99) ? pred.confidence : 85;
-    const localConf = state.currentPrediction.confidence || 65;
-    const fusedConf = (srvSize === state.currentPrediction.size)
-      ? Math.min(97, Math.round(localConf * 0.35 + srvConf * 0.65 + 5))
-      : srvConf;
-
-    // Merge top-3 numbers from server candidates (validate size range)
-    let top3 = state.currentPrediction.top3Numbers || [];
-    if (Array.isArray(pred.candidates) && pred.candidates.length >= 2) {
-      const rMin = srvSize === 'BIG' ? 5 : 0, rMax = srvSize === 'BIG' ? 9 : 4;
-      const v = pred.candidates
-        .map(c => Number(c.number !== undefined ? c.number : c.num))
-        .filter(n => !isNaN(n) && n >= rMin && n <= rMax)
-        .slice(0, 3);
-      if (v.length >= 2) top3 = v;
-    }
-
-    state.currentPrediction = {
-      ...state.currentPrediction,
-      size: srvSize,
-      confidence: fusedConf,
-      top3Numbers: top3.length >= 2 ? top3 : (state.currentPrediction.top3Numbers || top3),
-      fromServer: true,
-      serverFused: (srvSize === state.currentPrediction.size),
-      serverConf: srvConf
-    };
-    console.log('[WinGo Background] 🔀 Server-Local Fusion: ' + srvSize + ' @ ' + fusedConf + '% (srv:' + srvConf + '% local:' + localConf + '% ' + (state.currentPrediction.serverFused ? 'AGREE' : 'OVERRIDE') + ')');
-    await syncStateToStorage();
-    broadcastUpdate('NEW_PREDICTION', { duration: state.activeDuration, prediction: state.currentPrediction, lossStreak: state.lossStreaks[state.activeDuration] || 0, stats: state.stats });
-  } catch(_) {
-    // Silent — local prediction stays active
+  };
+  let res = await doFetch(key);
+  if (res.status === 401) {
+    await chrome.storage.local.remove(['wingoPredApiKey']);
+    const nk = await _bootstrapKey(devId);
+    key = nk || ('ext-' + devId.slice(6, 22));
+    await chrome.storage.local.set({ wingoPredApiKey: key });
+    res = await doFetch(key);
   }
+  if (!res.ok) return null;
+  const data = await res.json();
+  const pred = data.prediction || data.data || (data.size ? data : null);
+  if (!pred || (pred.size !== 'BIG' && pred.size !== 'SMALL')) return null;
+  if (data.tier) chrome.storage.local.set({ wingoPredServerTier: data.tier });
+  return pred;
+}
+
+function fetchServerPrediction(period, history, duration) {
+  const valid = Engine.getValidHistory(history);
+  const cacheKey = [duration, period, valid.length ? valid[0].period : ''].join('|');
+  const hit = _serverCache.get(cacheKey);
+  if (hit && !(hit.failedAt && Date.now() - hit.failedAt > SERVER_RETRY_MS)) return hit.promise;
+  const entry = { failedAt: 0, promise: null };
+  entry.promise = _requestServerPrediction(period, valid, duration)
+    .catch((err) => { console.warn('[WinGo Background] Server prediction failed:', err && err.message); return null; })
+    .then((pred) => { if (!pred) entry.failedAt = Date.now(); return pred; });
+  _serverCache.set(cacheKey, entry);
+  if (_serverCache.size > 40) _serverCache.delete(_serverCache.keys().next().value);
+  return entry.promise;
+}
+Engine.setServerTransport(fetchServerPrediction);
+
+// ── Win/loss tracking ─────────────────────────────────────────────────────
+// pending: the latest prediction for each round that hasn't been scored yet.
+// settled: newest verified round per duration; nothing at or before it can be
+// (re)predicted for scoring. Both are persisted, the service worker can be killed.
+let _tracking = { pending: {}, settled: {} };
+let _markStateReady;
+const _stateReady = new Promise((resolve) => { _markStateReady = resolve; });
+
+function _durationOfPeriod(period) {
+  if (!/^\d{14,24}$/.test(period)) return null;
+  const code = period.slice(8, 13);
+  return Object.keys(DURATION_CODES).find((d) => DURATION_CODES[d] === code) || null;
+}
+
+function _rememberPrediction(pred) {
+  if (!pred || (pred.size !== 'BIG' && pred.size !== 'SMALL')) return;
+  const period = String(pred.period);
+  const duration = _durationOfPeriod(period);
+  if (!duration) return;
+  const settled = _tracking.settled[duration];
+  if (settled && BigInt(period) <= BigInt(settled)) return;
+  _tracking.pending[period] = {
+    period, size: pred.size, number: pred.number, color: pred.color,
+    strategyName: pred.strategyName, fromServer: !!pred.fromServer
+  };
+  const keys = Object.keys(_tracking.pending);
+  if (keys.length > 300) delete _tracking.pending[keys[0]];
+}
+
+// Only for results read from a trustworthy source (the Game History table).
+async function scoreSettledResults(results) {
+  await _stateReady;
+  if (!Array.isArray(results)) return;
+  const valid = results
+    .filter((r) => r && Number.isInteger(r.number) && r.number >= 0 && r.number <= 9 && _durationOfPeriod(String(r.period)))
+    .map((r) => Engine.normalizeRecord({ period: String(r.period), number: r.number }))
+    .sort((a, b) => (BigInt(a.period) < BigInt(b.period) ? -1 : 1));
+  let changed = false;
+  for (const record of valid) {
+    const duration = _durationOfPeriod(record.period);
+    const prediction = _tracking.pending[record.period];
+    if (prediction) {
+      delete _tracking.pending[record.period];
+      evaluateSettledPrediction(prediction, record, duration);
+      changed = true;
+    }
+    const settled = _tracking.settled[duration];
+    if (!settled || BigInt(record.period) > BigInt(settled)) {
+      _tracking.settled[duration] = record.period;
+      changed = true;
+    }
+  }
+  if (changed) await syncStateToStorage();
+}
+
+// The only place that writes a generated prediction into state.
+let _latestTarget = null, _lastRefreshAt = 0;
+async function refreshPrediction(target, history, duration, extra = {}) {
+  _latestTarget = target;
+  _lastRefreshAt = Date.now();
+  await _stateReady;
+  const lossStreak = state.lossStreaks[duration] || 0;
+  // The tracked loss streak is for display; it is deliberately not a prediction input.
+  const pred = await Engine.generatePrediction(target, history, state.activeStrategy, 0, { duration });
+  if (_latestTarget !== target) return state.currentPrediction;
+  const cur = state.currentPrediction;
+  if (cur && cur.period === pred.period && cur.fromServer && !pred.fromServer) return cur;
+  state.currentPrediction = pred;
+  _rememberPrediction(pred);
+  syncStateToStorage();
+  broadcastUpdate('NEW_PREDICTION', { duration, ...extra, prediction: pred, lossStreak, stats: state.stats });
+  return pred;
 }
 
 async function init()
@@ -236,8 +295,9 @@ async function init()
   try
   {
     const savedData = await chrome.storage.local.get(['activeDuration', 'activeStrategy', 'histories', 'stats',
-      'floatingHudVisible', 'evaluationLog', 'paperJournal', 'paperAccuracy', 'liveGate'
+      'floatingHudVisible', 'evaluationLog', 'paperJournal', 'paperAccuracy', 'liveGate', 'predictionTracking'
     ]);
+    if (savedData.predictionTracking) _tracking = { pending: {}, settled: {}, ...savedData.predictionTracking };
     savedData.activeDuration && DURATIONS[savedData.activeDuration] && (state.activeDuration = savedData
         .activeDuration), savedData.activeStrategy && (state.activeStrategy = savedData.activeStrategy), savedData
       .histories && (state.histories = {
@@ -263,6 +323,10 @@ async function init()
   {
     console.error('[WinGo Background] Init error:', err);
   }
+  finally
+  {
+    _markStateReady();
+  }
 }
 chrome.runtime.onInstalled.addListener(() =>
 {
@@ -287,6 +351,13 @@ chrome.runtime.onInstalled.addListener(() =>
   catch (err3)
   {}
 });
+// The round shown on the game page wins over the PC clock, for as long as the page keeps reporting it.
+let _pageTarget = null;
+function _freshPageTarget(duration) {
+  const p = _pageTarget;
+  if (!p || p.duration !== duration) return null;
+  return Date.now() - p.at < (DURATIONS[duration].cycleSeconds + 15) * 1000 ? p.period : null;
+}
 async function ensureLiveRoundSync()
 {
   const activeDuration = state.activeDuration,
@@ -294,98 +365,23 @@ async function ensureLiveRoundSync()
   state.currentPrediction && !String(state.currentPrediction.period)
     .includes(durationCode) && (state.currentPrediction = null);
   const latestPeriods = state.latestPeriods[activeDuration],
-    targetPeriod2 = Engine.getLiveTargetPeriod(activeDuration, latestPeriods),
+    targetPeriod2 = _freshPageTarget(activeDuration) || Engine.getLiveTargetPeriod(activeDuration, latestPeriods),
     histories3 = state.histories[activeDuration] || [];
-  if (targetPeriod2 && (!state.currentPrediction || state.currentPrediction.period !== targetPeriod2))
+  const cur = state.currentPrediction;
+  const newRound = !cur || cur.period !== targetPeriod2;
+  const retryServer = !newRound && !cur.fromServer && Date.now() - _lastRefreshAt > SERVER_RETRY_MS;
+  if (targetPeriod2 && (newRound || retryServer))
   {
-    const lossStreaks = state.lossStreaks[activeDuration] || 0;
-    state.currentPrediction = await Engine.generatePrediction(targetPeriod2, histories3, state.activeStrategy,
-      lossStreaks,
-      {
-        'duration': activeDuration
-      }), console.log('[WinGo Background] ⚡ Screen Live Auto-Advance: Now on Period '.concat(targetPeriod2,
-        ' (Settled: ')
-      .concat(latestPeriods, ')')), syncStateToStorage(), broadcastUpdate('NEW_PREDICTION',
-    {
-      'duration': activeDuration,
-      'prediction': state.currentPrediction,
-      'lossStreak': lossStreaks,
-      'stats': state.stats
-    });
+    await refreshPrediction(targetPeriod2, histories3, activeDuration);
   }
 }
-async function processNewHistory(duration2, rawArr, forceSync = false)
+function evaluateSettledPrediction(prediction, record, duration3)
 {
-  if (!Array.isArray(rawArr) || rawArr.length === 0) return;
-  const filtered = rawArr.map(rawRecord => Engine.normalizeRecord(rawRecord))
-    .filter(Boolean);
-  if (filtered.length === 0) return;
-  const first = filtered[0],
-    latestPeriods2 = state.latestPeriods[duration2],
-    merged = [...filtered, ...state.histories[duration2] || []],
-    deduped = [],
-    seen = new Set();
-  for (const item of merged)
-  {
-    !seen.has(item.period) && (seen.add(item.period), deduped.push(item));
-  }
-  deduped.sort((a, record2) => record2.period.localeCompare(a.period));
-  const recent = deduped.slice(0, 50);
-  state.histories[duration2] = recent;
-  const targetPeriod = Engine.getLiveTargetPeriod(duration2, first.period);
-  if (!latestPeriods2 || first.period > latestPeriods2)
-  {
-    state.latestPeriods[duration2] = first.period, console.log('[WinGo Background] 🎯 Settled Round Confirmed: '
-      .concat(first.period, ' -> Num: ')
-      .concat(first.number, ' (')
-      .concat(first.size, ', ')
-      .concat(first.color, ')'));
-    state.currentPrediction && state.currentPrediction.period === first.period && evaluateSettledPrediction(first,
-      duration2);
-    typeof Engine.learnSettledRound === 'function' && Engine.learnSettledRound(duration2, first, recent);
-    const lossStreaks2 = state.lossStreaks[duration2] || 0,
-      prediction = await Engine.generatePrediction(targetPeriod, recent, state.activeStrategy, lossStreaks2,
-      {
-        'duration': duration2
-      });
-    state.currentPrediction = prediction, console.log('[WinGo Background] 🔮 Smart AI Active for Target '.concat(
-        targetPeriod, ':'), prediction.size, '(#'.concat(prediction.number, ')')), await syncStateToStorage(),
-      broadcastUpdate('NEW_PREDICTION',
-      {
-        'duration': duration2,
-        'settled': first,
-        'prediction': prediction,
-        'lossStreak': lossStreaks2,
-        'stats': state.stats
-      });
-    _mergeServerPrediction(targetPeriod, recent, duration2).catch(() => {});
-  }
-  else
-  {
-    if (!state.currentPrediction || state.currentPrediction.period !== targetPeriod)
-    {
-      const lossStreaks3 = state.lossStreaks[duration2] || 0;
-      state.currentPrediction = await Engine.generatePrediction(targetPeriod, recent, state.activeStrategy,
-        lossStreaks3,
-        {
-          'duration': duration2
-        }), syncStateToStorage(), broadcastUpdate('NEW_PREDICTION',
-      {
-        'duration': duration2,
-        'settled': first,
-        'prediction': state.currentPrediction,
-        'lossStreak': lossStreaks3,
-        'stats': state.stats
-      });
-      _mergeServerPrediction(targetPeriod, recent, duration2).catch(() => {});
-    }
-  }
-}
-
-function evaluateSettledPrediction(record, duration3)
-{
-  const outcome = Engine.evaluateOutcome(state.currentPrediction, record),
+  const outcome = Engine.evaluateOutcome(prediction, record),
     isWin = outcome.isWin;
+  const source = prediction.fromServer ? 'server' : 'local';
+  state.stats[source] = state.stats[source] || { wins: 0, losses: 0 };
+  state.stats[source][isWin ? 'wins' : 'losses']++;
   if (isWin)
   {
     state.lossStreaks[duration3] = 0, state.stats.wins++;
@@ -410,14 +406,15 @@ function evaluateSettledPrediction(record, duration3)
   const obj = {
     'period': record.period,
     'duration': duration3,
-    'predictedSize': state.currentPrediction.size,
+    'fromServer': prediction.fromServer,
+    'predictedSize': prediction.size,
     'actualSize': record.size,
-    'predictedNumber': state.currentPrediction.number,
+    'predictedNumber': prediction.number,
     'actualNumber': record.number,
     'actualColor': record.color,
     'isWin': isWin,
     'hitNumber': outcome.hitNumber,
-    'strategyName': state.currentPrediction.strategyName,
+    'strategyName': prediction.strategyName,
     'timestamp': new Date()
       .toLocaleTimeString()
   };
@@ -427,15 +424,15 @@ function evaluateSettledPrediction(record, duration3)
   // ── Paper-First: journal this settled round and recompute accuracy gate ──
   // sizeWin = primary accuracy metric (BIG/SMALL correct) — drives the gate.
   // numberWin = bonus metric (exact digit hit).
-  const sizeWin = (state.currentPrediction.size === record.size);
-  const colorWin = state.currentPrediction.color
-    ? (record.color || '').toLowerCase().includes((state.currentPrediction.color || '').toLowerCase())
+  const sizeWin = (prediction.size === record.size);
+  const colorWin = prediction.color
+    ? (record.color || '').toLowerCase().includes(prediction.color.toLowerCase())
     : false;
   const paperEntry = {
     period: record.period, duration: duration3,
-    paperSize: state.currentPrediction.size, actualSize: record.size,
-    paperNum: state.currentPrediction.number, actualNum: record.number,
-    paperColor: state.currentPrediction.color, actualColor: record.color,
+    paperSize: prediction.size, actualSize: record.size,
+    paperNum: prediction.number, actualNum: record.number,
+    paperColor: prediction.color, actualColor: record.color,
     sizeWin: sizeWin, colorWin: colorWin, win: isWin, ts: Date.now()
   };
   state.paperJournal.unshift(paperEntry);
@@ -545,6 +542,7 @@ async function syncStateToStorage()
       'paperJournal': state.paperJournal,
       'paperAccuracy': state.paperAccuracy,
       'liveGate': state.liveGate,
+      'predictionTracking': _tracking,
       'serverHealth': state.serverHealth,
       'floatingHudVisible': state.floatingHudVisible
     });
@@ -627,6 +625,8 @@ chrome.runtime.onConnect.addListener(port =>
       'success': false,
       'error': 'Period mismatch with active duration'
     }), true;
+    if (pagePeriod && payload.fromPage) _pageTarget = { period: String(pagePeriod), duration: activeDuration2, at: Date.now() };
+    const guessedOverPage = !payload?.fromPage && _freshPageTarget(activeDuration2);
     let hasNewData = false;
     if (Array.isArray(history) && history.length > 0)
     {
@@ -646,33 +646,23 @@ chrome.runtime.onConnect.addListener(port =>
         deduped2.slice(0, 100), state.histories[activeDuration2][0] && (state.latestPeriods[activeDuration2] = state
           .histories[activeDuration2][0].period), hasNewData = true;
     }
-    if (pagePeriod && (!state.currentPrediction || state.currentPrediction.period !== pagePeriod || hasNewData))
+    if (pagePeriod && !guessedOverPage && (!state.currentPrediction || state.currentPrediction.period !== pagePeriod || hasNewData))
       return console.log('[WinGo Background] 🎯 Autonomous DOM Sync: Target Period '.concat(pagePeriod,
           ', Settled History: ')
         .concat(state.histories[activeDuration2].length, ' items')), ((async () =>
       {
-        const histories = state.histories[activeDuration2] || [],
-          lossStreak = state.lossStreaks[activeDuration2] || 0;
-        state.currentPrediction = await Engine.generatePrediction(pagePeriod, histories, state
-          .activeStrategy, lossStreak,
-          {
-            'duration': activeDuration2
-          }), syncStateToStorage(), broadcastUpdate('NEW_PREDICTION',
-        {
-          'duration': activeDuration2,
-          'prediction': state.currentPrediction,
-          'lossStreak': lossStreak,
-          'stats': state.stats
-        }), _mergeServerPrediction(pagePeriod, histories, activeDuration2).catch(() => {}), sendFn(
-        {
-          'success': true,
-          'targetPeriod': pagePeriod
-        });
+        await refreshPrediction(pagePeriod, state.histories[activeDuration2] || [], activeDuration2);
+        sendFn({ 'success': true, 'targetPeriod': pagePeriod });
       })()), true;
     return sendFn(
     {
       'success': true
     }), true;
+  }
+  if (msgAction === 'SETTLED_RESULTS')
+  {
+    scoreSettledResults(payload?.results).then(() => sendFn({ 'success': true }));
+    return true;
   }
   if (msgAction === 'SET_DURATION')
   {
@@ -695,16 +685,11 @@ chrome.runtime.onConnect.addListener(port =>
     const strategy = payload?.strategy;
     if (strategy) return state.activeStrategy = strategy, ((async () =>
     {
-      const targetPeriod = Engine.getLiveTargetPeriod(state.activeDuration, state.latestPeriods[state.activeDuration]),
+      const targetPeriod = _freshPageTarget(state.activeDuration) || Engine.getLiveTargetPeriod(state.activeDuration, state.latestPeriods[state.activeDuration]),
         histories2 = state.histories[state.activeDuration] || [];
       if (targetPeriod && histories2.length > 0)
       {
-        const lossStreaks4 = state.lossStreaks[state.activeDuration] || 0;
-        state.currentPrediction = await Engine.generatePrediction(targetPeriod, histories2, state
-          .activeStrategy, lossStreaks4,
-          {
-            'duration': state.activeDuration
-          });
+        await refreshPrediction(targetPeriod, histories2, state.activeDuration);
       }
       syncStateToStorage(), sendFn(
       {
@@ -740,7 +725,7 @@ chrome.runtime.onConnect.addListener(port =>
     'baseStake': 10,
     'netProfit': 0,
     'martingaleMultiplier': 2
-  }, state.evaluationLog = [], state.lossStreaks[state.activeDuration] = 0, syncStateToStorage(), sendFn(
+  }, state.evaluationLog = [], state.paperJournal = [], _recomputePaperGate(), state.lossStreaks[state.activeDuration] = 0, syncStateToStorage(), sendFn(
   {
     'success': true,
     'stats': state.stats
@@ -752,6 +737,13 @@ chrome.runtime.onConnect.addListener(port =>
     'history': (state.histories[state.activeDuration] || [])
       .slice(0, 10)
   }), true;
+
+  if (msgAction === 'GET_PREDICTION') {
+    if (!payload || !payload.period) return sendFn({ success: false }), true;
+    fetchServerPrediction(String(payload.period), payload.history || [], payload.duration || state.activeDuration)
+      .then((pred) => sendFn({ success: !!pred, prediction: pred }));
+    return true;
+  }
 
   // ── SERVER API ─────────────────────────────────────────────────────────
   // Compute a deterministic HMAC-style device signature via SubtleCrypto.

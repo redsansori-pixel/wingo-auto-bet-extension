@@ -1094,28 +1094,25 @@
     async function _runPaperVariations(cleanPeriod, history) {
         const variations = [];
 
-        // V1: Local Multi-Signal AI (always available — primary signal)
+        // V1: Local Multi-Signal AI (always available)
         try {
-            if (typeof WingoEngine !== 'undefined' && WingoEngine.generatePrediction) {
-                const p1 = await WingoEngine.generatePrediction(cleanPeriod, history, 'SMART_AI', 0, {});
+            if (typeof WingoEngine !== 'undefined' && WingoEngine.getAutonomousSmartAiFallback) {
+                const p1 = WingoEngine.getAutonomousSmartAiFallback(cleanPeriod, history, 0);
                 if (p1 && (p1.size === 'BIG' || p1.size === 'SMALL'))
                     variations.push({ size: p1.size, conf: Number(p1.confidence) || 70, source: 'LOCAL' });
             }
         } catch(e) {}
 
-        // V2: Server prediction — optional, skip fast if unavailable
+        // V2: Server prediction for this round (cached in the service worker)
+        let serverVar = null;
         try {
-            const sp = await new Promise((res) => {
-                const t = setTimeout(() => res(null), 3000); // 3s timeout — don't hold up the bet
-                try {
-                    chrome.runtime.sendMessage({
-                        action: 'API_PREDICT',
-                        payload: { period: cleanPeriod, history: history.slice(0, 30), gameType: 'wingo', duration: getActiveDuration() }
-                    }, (r) => { clearTimeout(t); res((r && r.success && r.prediction) ? r.prediction : null); });
-                } catch(e2) { clearTimeout(t); res(null); }
-            });
-            if (sp && (sp.size === 'BIG' || sp.size === 'SMALL'))
-                variations.push({ size: sp.size, conf: Number(sp.confidence) || 75, source: 'SERVER' });
+            if (typeof WingoEngine !== 'undefined' && WingoEngine.generatePrediction) {
+                const sp = await WingoEngine.generatePrediction(cleanPeriod, history, 'SMART_AI', 0, { duration: getActiveDuration() });
+                if (sp && sp.fromServer) {
+                    serverVar = { size: sp.size, conf: Number(sp.confidence), source: 'SERVER' };
+                    variations.push(serverVar);
+                }
+            }
         } catch(e) {}
 
         // V3: Momentum-reversal signal (last 5 rounds majority → bet minority)
@@ -1134,7 +1131,13 @@
             return { variations, consensus: 'BIG', agreeing: 0, totalVotes: 0, avgConf: 0 };
         }
 
-        // Weighted majority vote by confidence
+        // The server decides when it answered; the other signals are kept for the trace.
+        if (serverVar) {
+            const agree = variations.filter(v => v.size === serverVar.size).length;
+            return { variations, consensus: serverVar.size, agreeing: agree, totalVotes: variations.length, avgConf: serverVar.conf };
+        }
+
+        // No server answer: weighted majority vote by confidence
         const tally = { BIG: 0, SMALL: 0 };
         for (const v of variations) tally[v.size] += v.conf;
         const winner = tally.BIG >= tally.SMALL ? 'BIG' : 'SMALL';
@@ -2093,54 +2096,6 @@
     var _apiSuccessCount= 0;      // total successful calls this session
     var _apiTier        = '';     // server tier: 'vip'|'registered'|''
 
-    // Send history to background → fetch server prediction every game cycle.
-    // Throttle = 4s so a fresh call goes out every round (30s cycle has plenty of room).
-    // Safety timer resets _apiPending if SW dies mid-request.
-    function _apiRequestPrediction(history, gameType, period, targetId) {
-        var now = Date.now();
-        if (_apiPending && (now - _apiLastFetch) < 12000) return; // stuck guard
-        if (!_apiPending && (now - _apiLastFetch) < 4000)  return; // 4s throttle
-        _apiPending   = true;
-        _apiStatus    = 'loading';
-        _apiLastFetch = now;
-        var _safetyTimer = setTimeout(function() {
-            if (_apiPending) { _apiPending = false; _apiStatus = 'error'; }
-        }, 10000);
-        try {
-            chrome.runtime.sendMessage({
-                action: 'API_PREDICT',
-                payload: {
-                    // Send full 100-round history for richer server-side analysis
-                    history: (history || []).slice(0, 100).map(function(h) {
-                        return { period: h.period, number: h.number, size: h.size, color: h.color };
-                    }),
-                    gameType: gameType || 'wingo',
-                    period:   period   || '30s',
-                    targetId: targetId || ''
-                }
-            }, function(resp) {
-                clearTimeout(_safetyTimer);
-                _apiPending = false;
-                if (chrome.runtime.lastError) { _apiStatus = 'error'; return; }
-                if (resp && resp.success && resp.prediction) {
-                    _apiPred       = resp.prediction; // persist — never wiped on error
-                    _apiPredPeriod = targetId || '';
-                    _apiStatus     = 'ok';
-                    _apiTier       = resp.tier || 'vip';
-                    _apiSuccessCount++;
-                } else if (resp && resp.reason === 'AUTH_REQUIRED') {
-                    _apiStatus = 'auth_required'; // keep _apiPred; show key-needed message
-                } else {
-                    _apiStatus = 'error'; // keep _apiPred from last good call
-                }
-            });
-        } catch(e) {
-            clearTimeout(_safetyTimer);
-            _apiPending = false;
-            _apiStatus  = 'error';
-        }
-    }
-
     function _hudOpp(s) { return s === 'BIG' ? 'SMALL' : 'BIG'; }
 
     // ── Gate Lock System ─────────────────────────────────────────────────────
@@ -2580,11 +2535,6 @@
         // Detect new settled period
         var _curPeriodKey = (history[0] && history[0].period) ? String(history[0].period) : '';
 
-        // ── Trigger server API fetch (async, 8s throttle) ──
-        var _activeDur = typeof activeDuration !== 'undefined' ? activeDuration : '30s';
-        var _targetId  = (history[0] && history[0].period) ? String(history[0].period) : '';
-        _apiRequestPrediction(history, 'wingo', _activeDur, _targetId);
-
         var sizes = hudBrainGetSizes(history);
         var det   = hudBrainDetect(sizes);
         var rawSize = det.nextSize || _hudOpp(sizes[0]) || 'BIG';
@@ -2592,91 +2542,38 @@
         var locked  = _hudStabilize(rawSize, det.conf);
         var accurate= locked.status==='LOCKED'||(det.accurate&&locked.status==='ACTIVE');
 
-        // ── SERVER-FIRST prediction merge ────────────────────────────────────
-        // ── BACKGROUND STATE: use liveState.currentPrediction as primary if available ──
-        // This ensures HUD shows the SAME prediction as popup (single source of truth).
+        // ── SERVER-FIRST ──────────────────────────────────────────────────────
+        // Prefer this page's prediction for the round, then the background's for the same round.
         var _bgPred = liveState && liveState.currentPrediction;
+        if (currentPrediction && (currentPrediction.fromServer || !_bgPred || _bgPred.period !== currentPrediction.period)) {
+            _bgPred = currentPrediction;
+        }
         var _bgSize = _bgPred && (_bgPred.size === 'BIG' || _bgPred.size === 'SMALL') ? _bgPred.size : null;
-        var _bgConf = _bgPred && _bgPred.confidence >= 55 ? _bgPred.confidence : null;
-        if (_bgSize && _bgConf) {
-            // Override local+server with background state (server-fused)
-            locked   = _hudStabilize(_bgSize, _bgConf);
-            accurate = true;
-            // Also feed top3Numbers into _apiPred.candidates if available
-            if (!_apiPred) _apiPred = {};
-            _apiPred.size       = _bgSize;
-            _apiPred.confidence = _bgConf;
-            if (Array.isArray(_bgPred.top3Numbers) && _bgPred.top3Numbers.length >= 3) {
-                _apiPred.candidates = _bgPred.top3Numbers.map(function(n, idx) {
-                    var nn = Number(n);
-                    return { number: nn, prob: [65,22,13][idx]||10, color: HUD_DIGIT_COLOR[nn]||'Red', rank: ['SURE SHOT','TRAIL 2','TRAIL 3'][idx]||'TRAIL', fromServer: true };
-                });
-            }
-        }
-
-        // _apiPred persists from last GOOD call even if latest call errored.
-        // Server is primary source; local engine is fallback only.
-        var usingServer = false;
+        var usingServer = !!(_bgSize && _bgPred.fromServer);
         var srvSize = null, srvConf = null;
+        _apiPred = null;
 
-        if (_apiPred) {
-            srvSize = (_apiPred.size === 'BIG' || _apiPred.size === 'SMALL') ? _apiPred.size : null;
-            srvConf = (_apiPred.confidence >= 50 && _apiPred.confidence <= 99)
-                        ? _apiPred.confidence : null;
+        if (usingServer) {
+            srvSize  = _bgSize;
+            srvConf  = Number(_bgPred.confidence) || null;
+            locked   = { size: srvSize, conf: srvConf || locked.conf, status: 'LOCKED' };
+            accurate = true;
+            _apiPred = { size: srvSize, confidence: srvConf, candidates: (_bgPred.top3Numbers || []).map(function(n) { return { number: Number(n) }; }) };
+        } else if (_bgSize && _bgPred.confidence >= 55) {
+            locked   = _hudStabilize(_bgSize, _bgPred.confidence);
+            accurate = true;
         }
-
-        if (srvSize) {
-            // Override local engine with server result completely
-            locked      = _hudStabilize(srvSize, srvConf || Math.max(locked.conf, 85));
-            accurate    = true;
-            usingServer = true;
-        }
+        _apiStatus = usingServer ? 'ok' : 'idle';
 
         // Always compute local candidates as base (correct size range guaranteed)
         var localCands = hudBrainCandidates(locked.size, history, accurate, _hudEvalLog);
         var cands = localCands;
 
-        // Server candidates: validate each is within the correct size range,
-        // fill any missing slots from local top-scores.
-        if (usingServer && _apiPred.candidates && Array.isArray(_apiPred.candidates)) {
-            var sMin = locked.size === 'BIG' ? 5 : 0;
-            var sMax = locked.size === 'BIG' ? 9 : 4;
-            var rankLbls = ['SURE SHOT', 'TRAIL 2', 'TRAIL 3'];
-
-            // Build validated server list
-            var validated = [];
-            for (var vi = 0; vi < _apiPred.candidates.length && validated.length < 3; vi++) {
-                var sc = _apiPred.candidates[vi];
-                var sn = Number(sc.number !== undefined ? sc.number : sc.num);
-                if (!isNaN(sn) && sn >= sMin && sn <= sMax) {
-                    validated.push({
-                        num:   sn,
-                        prob:  sc.prob || sc.probability || [65, 22, 13][validated.length],
-                        color: HUD_DIGIT_COLOR[sn] || 'Red',
-                        rank:  sc.rank || rankLbls[validated.length],
-                        fromServer: true
-                    });
-                }
-            }
-
-            // Fill missing slots from local engine (deduplicate)
-            var usedNums = validated.map(function(c){ return c.num; });
-            for (var li = 0; li < localCands.length && validated.length < 3; li++) {
-                if (usedNums.indexOf(localCands[li].num) === -1) {
-                    validated.push({
-                        num:   localCands[li].num,
-                        prob:  localCands[li].prob,
-                        color: localCands[li].color,
-                        rank:  rankLbls[validated.length],
-                        fromServer: false
-                    });
-                    usedNums.push(localCands[li].num);
-                }
-            }
-            if (validated.length >= 3) {
-                cands = validated;
-                cands.numberCertainty = srvConf ? srvConf / 100 : 0.72;
-            }
+        // Server round: show the server's numbers and nothing else. It sends no per-number odds.
+        if (usingServer) {
+            cands = _apiPred.candidates.slice(0, 3).map(function(c, i) {
+                return { num: c.number, prob: null, color: HUD_DIGIT_COLOR[c.number], rank: 'TOP ' + (i + 1) };
+            });
         }
 
         // Source label: show tier when available
@@ -2859,15 +2756,21 @@
                     bEl.style.border = '';
                 }
                 if (cEl) {
-                    cEl.textContent = (cand.rank || ['SURE SHOT','TRAIL 2','TRAIL 3'][bi]) + ' · ' + cand.prob + '%';
+                    cEl.textContent = cand.rank || ['SURE SHOT','TRAIL 2','TRAIL 3'][bi];
                     cEl.style.color = rankColors[bi];
                     cEl.style.fontWeight = bi===0 ? '800' : '600';
                 }
+            } else if (bEl) {
+                bEl.textContent = '–';
+                bEl.className = 'hud-ball';
+                bEl.style.boxShadow = '';
+                bEl.style.border = '';
+                if (cEl) cEl.textContent = '';
             }
         }
         var elMiniBalls = document.getElementById('hudMiniBalls');
-        if (elMiniBalls && cands.length>=3) {
-            elMiniBalls.textContent = '🎯' + cands[0].num + '  ' + cands[1].num + '  ' + cands[2].num;
+        if (elMiniBalls) {
+            elMiniBalls.textContent = cands.length ? '🎯' + cands.map(function(c){ return c.num; }).join('  ') : '';
         }
 
         // ── Track prediction for result matching ──
@@ -3902,6 +3805,24 @@
         return false;
     }
 
+    // Digits auto-bet may stake on. A server prediction is used exactly as sent.
+    function pickBetNumbers(pred) {
+        const extractNum = (item) => (typeof item === 'object' && item !== null ? Number(item.number) : Number(item));
+        const valid = (list) => [...new Set(list.map(extractNum))].filter(n => !isNaN(n) && n >= 0 && n <= 9).slice(0, 3);
+        if (pred.fromServer) return valid(pred.top3Numbers || []);
+        const raw = (pred.top3Numbers && pred.top3Numbers.length >= 3)
+            ? pred.top3Numbers
+            : (pred.allNumbers && pred.allNumbers.length >= 3)
+                ? pred.allNumbers.slice(0, 3)
+                : [Number(pred.number), (pred.size === 'BIG' ? 7 : 3), (pred.size === 'BIG' ? 9 : 1)];
+        const picks = valid(raw);
+        for (const d of (pred.size === 'BIG' ? [7, 8, 9, 6, 5] : [1, 2, 3, 4, 0])) {
+            if (picks.length >= 3) break;
+            if (!picks.includes(d)) picks.push(d);
+        }
+        return picks;
+    }
+
     async function executeAutoBet(pred, periodId) {
         if (isExecutingBet || (typeof window !== 'undefined' && window.__WINGO_IS_EXECUTING_BET__)) return;
         if (Date.now() - lastBetCompletedTime < 7000) return;
@@ -3932,27 +3853,17 @@
         let unitStake = autoBetStake * mult;
 
         try {
-            // 1. Extract All 3 Lucky Numbers (supports both integer arrays and { number } objects)
-            const extractNum = (item) => (typeof item === 'object' && item !== null ? Number(item.number) : Number(item));
-            const rawNumbers = (pred.top3Numbers && pred.top3Numbers.length >= 3)
-                ? pred.top3Numbers.map(extractNum)
-                : (pred.allNumbers && pred.allNumbers.length >= 3)
-                    ? pred.allNumbers.slice(0, 3).map(extractNum)
-                    : [Number(pred.number), (pred.size === 'BIG' ? 7 : 3), (pred.size === 'BIG' ? 9 : 1)];
-
-            // Deduplicate and clamp 0-9, filling fallback if fewer than 3 valid digits
-            const sizeDefaults = pred.size === 'BIG' ? [7, 8, 9, 6, 5] : [1, 2, 3, 4, 0];
-            let uniqueNumbers = [...new Set(rawNumbers)].filter(n => !isNaN(n) && n >= 0 && n <= 9).slice(0, 3);
-            for (const d of sizeDefaults) {
-                if (uniqueNumbers.length >= 3) break;
-                if (!uniqueNumbers.includes(d)) uniqueNumbers.push(d);
+            const uniqueNumbers = pickBetNumbers(pred);
+            if (autoBetMode === '3_NUMBERS' && uniqueNumbers.length === 0) {
+                updateAutoBetLog('⚠️ Server sent no numbers for this round. No number bet placed.', '#F59E0B');
+                return;
             }
 
             // 🛡️ WALLET BALANCE PROTECTION:
             // Calculate total needed across this round
             let totalNeeded = unitStake;
-            if (autoBetMode === '3_NUMBERS') totalNeeded = unitStake * Math.max(1, uniqueNumbers.length);
-            else if (autoBetMode === 'COMBO') totalNeeded = unitStake * (1 + Math.max(1, uniqueNumbers.length));
+            if (autoBetMode === '3_NUMBERS') totalNeeded = unitStake * uniqueNumbers.length;
+            else if (autoBetMode === 'COMBO') totalNeeded = unitStake * (1 + uniqueNumbers.length);
 
             const curBal = (liveWalletBalance > 0) ? liveWalletBalance : scrapeLiveWalletBalance();
             if (curBal && curBal > 0 && totalNeeded > curBal) {
@@ -3968,8 +3879,8 @@
                 mult = getLevelMultiplier(1, autoBetMartingale);
                 unitStake = autoBetStake * mult;
                 let l1Total = unitStake;
-                if (autoBetMode === '3_NUMBERS') l1Total = unitStake * Math.max(1, uniqueNumbers.length);
-                else if (autoBetMode === 'COMBO') l1Total = unitStake * (1 + Math.max(1, uniqueNumbers.length));
+                if (autoBetMode === '3_NUMBERS') l1Total = unitStake * uniqueNumbers.length;
+                else if (autoBetMode === 'COMBO') l1Total = unitStake * (1 + uniqueNumbers.length);
 
                 if (l1Total > curBal) {
                     updateAutoBetLog(`⚠️ Balance ₹${Math.floor(curBal)} too low for LVL 1 (₹${l1Total}). Auto-Bet paused!`, '#EF4444');
@@ -4270,7 +4181,7 @@
             if (consensus && totalVotes >= 1) {
                 currentPrediction = Object.assign({}, currentPrediction, {
                     size: consensus,
-                    confidence: Math.max(Number(currentPrediction.confidence) || 0, avgConf),
+                    confidence: paperVars.some(v => v.source === 'SERVER') ? avgConf : Math.max(Number(currentPrediction.confidence) || 0, avgConf),
                     strategyName: 'Fusion v2 (' + agreeing + '/' + totalVotes + ' agree @ ' + avgConf + '%)'
                 });
                 updateHudUI(currentPrediction);
@@ -4646,6 +4557,10 @@
             // If no pred, or pred belongs to a different game duration, or pred is pending:
             // synthesize an autonomous live prediction for active duration immediately!
             let effectivePred = pred;
+            if (effectivePred && !effectivePred.fromServer && currentPrediction && currentPrediction.fromServer
+                && String(currentPrediction.period) === String(effectivePred.period)) {
+                effectivePred = currentPrediction;
+            }
             if (!effectivePred || !effectivePred.period || !String(effectivePred.period).includes(expectedCode) || effectivePred.size === 'PENDING') {
                 let livePeriod = lastSyncedPeriod;
                 if (!livePeriod || !String(livePeriod).includes(expectedCode)) {
@@ -4686,9 +4601,15 @@
             }
 
             // 3 Lucky Numbers (Robust: supports both integer arrays and object arrays!)
-            const rawPicks = (Array.isArray(effectivePred.top3Numbers) && effectivePred.top3Numbers.length >= 3)
-                ? effectivePred.top3Numbers
-                : (isBig ? [8, 7, 9] : [2, 3, 1]);
+            const rawPicks = effectivePred.fromServer
+                ? (effectivePred.top3Numbers || [])
+                : (Array.isArray(effectivePred.top3Numbers) && effectivePred.top3Numbers.length >= 3)
+                    ? effectivePred.top3Numbers
+                    : (isBig ? [8, 7, 9] : [2, 3, 1]);
+            [[elBall1, elColor1], [elBall2, elColor2], [elBall3, elColor3]].slice(rawPicks.length).forEach(([ball, label]) => {
+                if (ball) { ball.textContent = '–'; ball.className = 'hud-ball'; }
+                if (label) label.textContent = '';
+            });
 
             const picks = rawPicks.map(item => {
                 const num = typeof item === 'object' && item !== null ? Number(item.number) : Number(item);
@@ -4748,6 +4669,43 @@
      * Completely zero external server dependency!
      */
     let lastHistoryScrapeTimestamp = 0;
+    let latestTablePeriod = null; // newest round seen in the Game History table
+    let lastSyncedFromPage = false;
+    const reportedResults = new Set();
+
+    // The target must be newer than the last settled round. When the period is read off the
+    // game page, only a real Game History row may push it forward; onScreenHistory contains
+    // periods guessed from the target itself.
+    function resolveTargetPeriod(candidate, pagePeriod) {
+        const fromPage = !!pagePeriod && String(candidate) === String(pagePeriod);
+        const floor = fromPage ? latestTablePeriod : (onScreenHistory && onScreenHistory[0] && onScreenHistory[0].period);
+        if (!floor) return candidate;
+        try {
+            const f = String(floor).replace(/\D/g, '');
+            if (candidate) {
+                const c = String(candidate).replace(/\D/g, '');
+                if (fromPage && f.slice(8, 13) !== c.slice(8, 13)) return candidate;
+                if (BigInt(c) > BigInt(f)) return candidate;
+            }
+            return String(BigInt(f) + 1n);
+        } catch (e) {
+            return candidate;
+        }
+    }
+
+    // Sends results read from the Game History table to the background for win/loss scoring.
+    // onScreenHistory is not used for this: it also holds inferred periods and placeholder numbers.
+    function reportSettledResults(results) {
+        const fresh = results.filter(r => !reportedResults.has(r.period));
+        if (!fresh.length) return;
+        try {
+            chrome.runtime.sendMessage({ action: 'SETTLED_RESULTS', payload: { results: fresh } }, (resp) => {
+                if (chrome.runtime.lastError || !resp || !resp.success) return;
+                if (reportedResults.size > 500) reportedResults.clear();
+                fresh.forEach(r => reportedResults.add(r.period));
+            });
+        } catch (e) {}
+    }
 
     function inspectOnScreenHistory(activeTargetPeriod) {
         if (!isContextValid()) return onScreenHistory;
@@ -4762,6 +4720,7 @@
         try {
             const extracted = [];
             const seenPeriods = new Set();
+            const tableResults = new Map();
 
             // 0. Determine authoritative activeTargetPeriod if not provided
             let targetForCard = activeTargetPeriod;
@@ -4811,7 +4770,6 @@
                 if (!mPeriod) continue;
 
                 const period = mPeriod[0];
-                if (seenPeriods.has(period)) continue;
 
                 let drawnNumber = null;
 
@@ -4839,6 +4797,8 @@
                 }
 
                 if (drawnNumber !== null && drawnNumber >= 0 && drawnNumber <= 9) {
+                    if (!tableResults.has(period)) tableResults.set(period, { period, number: drawnNumber });
+                    if (seenPeriods.has(period)) continue;
                     const size = drawnNumber >= 5 ? 'BIG' : 'SMALL';
                     const colObj = (typeof WingoEngine !== 'undefined' && WingoEngine.deriveColorFromNumber)
                         ? WingoEngine.deriveColorFromNumber(drawnNumber)
@@ -4855,6 +4815,11 @@
                     });
                 }
             }
+
+            for (const p of tableResults.keys()) {
+                if (!latestTablePeriod || p.slice(8, 13) !== latestTablePeriod.slice(8, 13) || p > latestTablePeriod) latestTablePeriod = p;
+            }
+            reportSettledResults(Array.from(tableResults.values()));
 
             // 3. Fallback: If user is on "My history" tab and table rows weren't captured
             if (extracted.length < 5) {
@@ -5032,6 +4997,7 @@
      */
     let lastProcessedTarget = null;
     let lastProcessedSettled = null;
+    let lastPredictionAttempt = 0;
 
     function processAutonomousPrediction(targetPeriod) {
         // USER CHOICE: If HUD is not opened (isVisible=false) and AutoBet is not running, DO NOT process or fetch predictions!
@@ -5053,17 +5019,7 @@
         const latestSettled = onScreenHistory[0];
         const curSettledId = latestSettled?.period || null;
 
-        // Auto-synchronize targetPeriod: Must strictly be > latest settled round!
-        let effectiveTarget = targetPeriod;
-        if (latestSettled && latestSettled.period) {
-            try {
-                const latestBig = BigInt(String(latestSettled.period).replace(/\D/g, ''));
-                if (!effectiveTarget || BigInt(String(effectiveTarget).replace(/\D/g, '')) <= latestBig) {
-                    effectiveTarget = String(latestBig + 1n);
-                }
-            } catch (e) { }
-        }
-        targetPeriod = effectiveTarget;
+        targetPeriod = resolveTargetPeriod(targetPeriod, inspectPageDom().pagePeriod);
 
         const elTarget = document.getElementById('hudTargetPeriod');
         if (elTarget && targetPeriod) {
@@ -5075,9 +5031,11 @@
             curSettledId === lastProcessedSettled && 
             currentPrediction && 
             currentPrediction.period === targetPeriod && 
-            currentPrediction.size !== 'PENDING') {
+            currentPrediction.size !== 'PENDING' &&
+            (currentPrediction.fromServer || Date.now() - lastPredictionAttempt < 5000)) {
             return;
         }
+        lastPredictionAttempt = Date.now();
         lastProcessedTarget = targetPeriod;
         lastProcessedSettled = curSettledId;
 
@@ -5126,7 +5084,8 @@
             (async () => {
                 const pred = await Engine.generatePrediction(targetPeriod, onScreenHistory, strat, lossStreakToUse, { duration: liveState?.activeDuration || getActiveDuration() });
 
-                if (pred) {
+                if (pred && targetPeriod === lastProcessedTarget) {
+                    if (!pred.fromServer && currentPrediction && currentPrediction.fromServer && currentPrediction.period === pred.period) return;
                     currentPrediction = pred;
                     recordPaperPrediction(pred);
                     updateHudUI(pred);
@@ -5392,16 +5351,8 @@
                 activePeriod = Engine.getLiveTargetPeriod(dur, null);
             }
 
-            // Absolute synchronization guarantee: Active target must always be > latest settled round!
-            if (onScreenHistory && onScreenHistory[0]?.period) {
-                try {
-                    const latestSettledBig = BigInt(String(onScreenHistory[0].period).replace(/\D/g, ''));
-                    const minAllowedTarget = String(latestSettledBig + 1n);
-                    if (!activePeriod || BigInt(String(activePeriod).replace(/\D/g, '')) <= latestSettledBig) {
-                        activePeriod = minAllowedTarget;
-                    }
-                } catch (e) { }
-            }
+            activePeriod = resolveTargetPeriod(activePeriod, dom.pagePeriod);
+            const activeFromPage = !!dom.pagePeriod && String(activePeriod) === String(dom.pagePeriod);
 
             // Immediately display target period in HUD!
             if (activePeriod) {
@@ -5416,13 +5367,14 @@
                 }
 
                 const curSettled = onScreenHistory[0]?.period || null;
-                if (activePeriod !== lastSyncedPeriod || (curSettled && curSettled !== lastSyncedSettledPeriod)) {
+                if (activePeriod !== lastSyncedPeriod || activeFromPage !== lastSyncedFromPage || (curSettled && curSettled !== lastSyncedSettledPeriod)) {
                     lastSyncedPeriod = activePeriod;
+                    lastSyncedFromPage = activeFromPage;
                     lastSyncedSettledPeriod = curSettled;
                     if (isContextValid()) {
                         chrome.runtime.sendMessage({
                             action: 'DOM_PERIOD_SYNC',
-                            payload: { pagePeriod: activePeriod, history: onScreenHistory }
+                            payload: { pagePeriod: activePeriod, fromPage: activeFromPage, history: onScreenHistory }
                         }, () => {
                             if (chrome.runtime.lastError) return;
                             fetchState();

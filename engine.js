@@ -357,10 +357,104 @@
         'logicType': 'Connecting to server...',
         'level': 1, 'timestamp': new Date().toISOString()
       };
-      // ── Engine runs as LOCAL AI — server calls go through background.js ──
-      // background.js API_PREDICT handles auth (device register + signed request)
-      // and broadcasts the result via GET_STATE / NEW_PREDICTION.
-      return getAutonomousSmartAiFallback(p15, p23, num5);
+      // Server first. The local engine answers only if the server has no usable reply.
+      const local = getAutonomousSmartAiFallback(p15, p23, num5);
+      let raw = null, timer = null;
+      try
+      {
+        raw = await Promise.race([
+          serverTransport(String(p15), getValidHistory(p23), (opts2 && opts2.duration) || '1m'),
+          new Promise(resolve => { timer = setTimeout(() => resolve(null), SERVER_WAIT_MS); })
+        ]);
+      }
+      catch (err7)
+      {
+        raw = null;
+      }
+      clearTimeout(timer);
+      return buildServerPrediction(p15, raw, local) || { ...local, 'fromServer': false };
+    }
+
+    const SERVER_WAIT_MS = 5000;
+
+    // Default transport: ask the service worker, which owns auth, the request and the cache.
+    // The service worker itself replaces this with a direct call (setServerTransport).
+    let serverTransport = function(period, history, duration)
+    {
+      return new Promise(resolve =>
+      {
+        try
+        {
+          if (typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.id) return resolve(null);
+          chrome.runtime.sendMessage(
+          {
+            'action': 'GET_PREDICTION',
+            'payload': { 'period': period, 'history': history.slice(0, 100), 'duration': duration }
+          }, resp =>
+          {
+            if (chrome.runtime.lastError || !resp || !resp.success) return resolve(null);
+            resolve(resp.prediction || null);
+          });
+        }
+        catch (err8)
+        {
+          resolve(null);
+        }
+      });
+    };
+
+    function setServerTransport(fn)
+    {
+      serverTransport = fn;
+    }
+
+    // Maps a raw /extension/predict reply onto the prediction shape the UI and auto-bet use.
+    // Returns null if the reply has no usable BIG/SMALL.
+    function buildServerPrediction(period, raw, local)
+    {
+      if (!raw || (raw.size !== 'BIG' && raw.size !== 'SMALL')) return null;
+      // Only digits the server actually sent, 0-9, in its order. Nothing is filled in.
+      const toDigit = v =>
+      {
+        const x = (v !== null && typeof v === 'object') ? (v.number !== undefined ? v.number : v.num) : v;
+        if (x === null || x === undefined || x === '') return null;
+        const n = Number(x);
+        return Number.isInteger(n) && n >= 0 && n <= 9 ? n : null;
+      };
+      const picks = [];
+      const add = v =>
+      {
+        const n = toDigit(v);
+        if (n !== null && !picks.includes(n)) picks.push(n);
+      };
+      add(raw.number);
+      for (const list of [raw.candidates, raw.top3Numbers, raw.numbers])
+      {
+        if (Array.isArray(list)) list.forEach(add);
+      }
+      const top3 = picks.slice(0, 3);
+      const color = top3.length ? deriveColorFromNumber(top3[0])
+        : { 'color': 'UNKNOWN', 'colorFormatted': '—', 'ballClass': 'ball-muted' };
+      const srvConf = Number(raw.confidence);
+      const confidence = srvConf > 0 && srvConf <= 100 ? Math.round(srvConf)
+        : (local.size === raw.size ? local.confidence : 55);
+      return {
+        'period': period,
+        'size': raw.size,
+        'number': top3.length ? top3[0] : -1,
+        'allNumbers': [],
+        'top3Numbers': top3,
+        'color': color.color,
+        'colorFormatted': color.colorFormatted,
+        'ballClass': color.ballClass,
+        'confidence': confidence,
+        'strategyName': raw.strategyName || 'Server AI Prediction',
+        'logicType': raw.logicType || raw.logic || raw.strategy || raw.strategyName || 'Server AI',
+        'level': local.level,
+        'isLocked': false,
+        'fromServer': true,
+        'timestamp': new Date().toISOString()
+      };
     }
 
     // ── Strategy namer: maps dominant signals → human-readable strategy label ──
@@ -588,37 +682,9 @@
       'getValidHistory': getValidHistory,
       'deriveColorFromNumber': deriveColorFromNumber,
       'generatePrediction': generatePrediction,
+      'setServerTransport': setServerTransport,
       'getAutonomousSmartAiFallback': getAutonomousSmartAiFallback,
       'evaluateOutcome': evaluateOutcome,
       'learnSettledRound': learnSettledRound
     };
   }));
-// ── LOCAL-ONLY PREDICTION PATCH ──
-// Bypasses remote fetch entirely — routes all predictions to the built-in
-// autonomous local engine. Eliminates "Failed to fetch" errors permanently.
-(function()
-{
-  function applyLocalPatch()
-  {
-    var eng = (typeof window !== 'undefined' && window.WingoEngine) ||
-      (typeof globalThis !== 'undefined' && globalThis.WingoEngine) ||
-      (typeof self !== 'undefined' && self.WingoEngine);
-    if (!eng || typeof eng.getAutonomousSmartAiFallback !== 'function') return false;
-    // generatePrediction already calls /api/v1/extension/predict directly;
-    // no override needed. Keep local fallback reachable via getAutonomousSmartAiFallback.
-    if (typeof window !== 'undefined' && window.WingoEngine) window.WingoEngine = eng;
-    if (typeof globalThis !== 'undefined' && globalThis.WingoEngine) globalThis.WingoEngine = eng;
-    if (typeof self !== 'undefined' && self.WingoEngine) self.WingoEngine = eng;
-    return true;
-  }
-  // Apply immediately if engine is already loaded
-  if (!applyLocalPatch())
-  {
-    // Engine loads async via UMD wrapper — retry until it's ready
-    var attempts = 0;
-    var iv = setInterval(function()
-    {
-      if (applyLocalPatch() || ++attempts > 20) clearInterval(iv);
-    }, 100);
-  }
-})();
