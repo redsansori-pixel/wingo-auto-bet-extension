@@ -343,6 +343,7 @@
         'logicType': p22 || 'Enter your valid VIP Key from wingoaibot.com to unlock predictions.',
         'level': 1,
         'isLocked': true,
+        'source': 'locked',
         'timestamp': new Date()
           .toISOString()
       };
@@ -408,6 +409,10 @@
         if (fetchResult.ok && apiResponse.success && apiResponse.prediction)
         {
           const prediction = apiResponse.prediction;
+          // Tag the source (only if the server didn't already set one) so accuracy tracking
+          // can report real-vs-local hit rates separately, without changing anything about
+          // whether this prediction is trusted -- that's still decided above by ok/success/prediction.
+          prediction.source = prediction.source || 'remote';
           prediction.timestamp = new Date()
             .toISOString(), map2.set(joined, prediction);
           if (map2.size > 30)
@@ -663,6 +668,7 @@
         'logicType': strategyName2,
         'level': (p3 || 0) + 1,
         'isLocked': false,
+        'source': 'local',
         'indicators': indicators,
         'skip': indicators.decision === 'SKIP',
         'timestamp': new Date()

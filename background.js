@@ -63,8 +63,12 @@ let state = {
     'wins': 0,
     'losses': 0,
     'winRate': 0,
+    'marginOfErrorPct': 0,
+    'verdict': '',
     'currentStreak': 0,
     'maxWinStreak': 0,
+    'maxLossStreak': 0,
+    'bySource': {},
     'virtualBalance': 1000,
     'initialBalance': 1000,
     'baseStake': 10,
@@ -222,12 +226,58 @@ async function processNewHistory(duration2, rawArr, forceSync = false)
   }
 }
 
+// 95%-CI half-width (percentage points) for a proportion estimated over `n` samples,
+// against the game's true 50% baseline (BIG = 5-9, SMALL = 0-4 is an exact 5/5 split).
+// Same formula already used by WingoRisk.report() (risk.js) and the backtest skill's
+// scripts/backtest.js -- kept identical here so "accuracy" means the same thing
+// everywhere in this project.
+function marginOfErrorPct(n)
+{
+  return n > 0 ? Math.round(196 * Math.sqrt(0.25 / n) * 10) / 10 : 0;
+}
+
+// Plain-language read of the win rate against the 50% fair-RNG baseline. Mirrors the
+// same "too few rounds to tell skill from luck" honesty standard as WingoRisk.report().
+function accuracyVerdict(stats)
+{
+  if (stats.totalRounds < 500)
+  {
+    return 'Too few settled rounds ('.concat(stats.totalRounds, '/500) to tell real skill from RNG luck yet.');
+  }
+  const edge = stats.winRate - 50;
+  if (Math.abs(edge) <= stats.marginOfErrorPct)
+  {
+    return 'Win rate '.concat(stats.winRate, '% is within noise of the 50% fair-RNG baseline (±')
+      .concat(stats.marginOfErrorPct, 'pp) — no demonstrated edge yet.');
+  }
+  return edge > 0
+    ? 'Win rate '.concat(stats.winRate, '% is above 50% by more than the margin of error (±')
+      .concat(stats.marginOfErrorPct, 'pp) — worth watching, but keep verifying on more rounds before trusting it.')
+    : 'Win rate '.concat(stats.winRate, '% is below the 50% baseline by more than the margin of error (±')
+      .concat(stats.marginOfErrorPct, 'pp).');
+}
+
 function evaluateSettledPrediction(record, duration3)
 {
-  const outcome = Engine.evaluateOutcome(state.currentPrediction, record),
-    isWin = outcome.isWin;
+  const outcome = Engine.evaluateOutcome(state.currentPrediction, record);
+  if (outcome.outcome === 'PENDING')
+  {
+    // The prediction being settled was LOCKED/PENDING (no scoreable call was ever made --
+    // e.g. no VIP key, or the engine hadn't produced a prediction yet). Previously this
+    // fell straight into the "else" branch below and silently counted every such round as
+    // a LOSE, which has nothing to do with prediction accuracy and was dragging the
+    // reported win rate down for the wrong reason. Skip it instead of scoring it.
+    console.log('[WinGo Background] Period '.concat(record.period,
+      ' had no scoreable prediction (locked/pending) — excluded from accuracy stats.'));
+    return;
+  }
+  const isWin = outcome.isWin,
+    source = state.currentPrediction.source || 'unknown';
+  state.stats.bySource[source] = state.stats.bySource[source] || { 'rounds': 0, 'wins': 0 };
+  state.stats.bySource[source].rounds++;
   if (isWin)
   {
+    state.stats.bySource[source].wins++;
     state.lossStreaks[duration3] = 0, state.stats.wins++;
     if (state.stats.currentStreak >= 0) state.stats.currentStreak++;
     else state.stats.currentStreak = 1;
@@ -241,12 +291,15 @@ function evaluateSettledPrediction(record, duration3)
     state.lossStreaks[duration3] = (state.lossStreaks[duration3] || 0) + 1, state.stats.losses++;
     if (state.stats.currentStreak <= 0) state.stats.currentStreak--;
     else state.stats.currentStreak = -1;
+    state.stats.maxLossStreak = Math.max(state.stats.maxLossStreak, -state.stats.currentStreak);
     const lossAmt = state.stats.baseStake;
     state.stats.virtualBalance -= lossAmt, state.stats.netProfit -= lossAmt;
   }
   state.stats.totalRounds++, state.stats.winRate = state.stats.totalRounds > 0 ? parseFloat((state.stats.wins / state
       .stats.totalRounds * 100)
     .toFixed(1)) : 0;
+  state.stats.marginOfErrorPct = marginOfErrorPct(state.stats.totalRounds);
+  state.stats.verdict = accuracyVerdict(state.stats);
   const obj = {
     'period': record.period,
     'duration': duration3,
@@ -258,6 +311,7 @@ function evaluateSettledPrediction(record, duration3)
     'isWin': isWin,
     'hitNumber': outcome.hitNumber,
     'strategyName': state.currentPrediction.strategyName,
+    'source': source,
     'timestamp': new Date()
       .toLocaleTimeString()
   };
@@ -265,7 +319,9 @@ function evaluateSettledPrediction(record, duration3)
   if (state.evaluationLog.length > 100) state.evaluationLog.pop();
   console.log('[WinGo Background] 📊 Period '.concat(record.period, ' Evaluated: ')
     .concat(isWin ? '✅ WIN' : '❌ LOSE', ' | Streak: ')
-    .concat(state.stats.currentStreak));
+    .concat(state.stats.currentStreak, ' | Source: ')
+    .concat(source, ' | ')
+    .concat(state.stats.verdict));
 }
 async function syncStateToStorage()
 {
@@ -468,8 +524,12 @@ chrome.runtime.onConnect.addListener(port =>
     'wins': 0,
     'losses': 0,
     'winRate': 0,
+    'marginOfErrorPct': 0,
+    'verdict': '',
     'currentStreak': 0,
     'maxWinStreak': 0,
+    'maxLossStreak': 0,
+    'bySource': {},
     'virtualBalance': 1000,
     'initialBalance': 1000,
     'baseStake': 10,
