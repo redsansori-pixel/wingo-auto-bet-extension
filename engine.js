@@ -453,6 +453,9 @@
         'level': local.level,
         'isLocked': false,
         'fromServer': true,
+        'indicators': local.indicators,
+        // auto-bet sits out unless the pattern indicators agree with the server's side
+        'skip': !local.indicators || local.indicators.decision !== raw.size,
         'timestamp': new Date().toISOString()
       };
     }
@@ -491,6 +494,167 @@
       // Loss-streak recovery
       if (sigHits['LSB']) { return 'Phoenix Rise [' + predictedSize + ']'; }
       return 'Balanced Field [' + predictedSize + ']';
+    }
+
+    // ── Autonomous AI Momentum: statistical side selection ──
+    // All arrays of sides are newest-first; index i describes the state "just after round i settled".
+    const STAT_MIN_SAMPLES = 3,
+      STAT_MIN_PROBABILITY = 0.65,
+      MOMENTUM_DECAY = 0.8,
+      MOMENTUM_MIN_STRENGTH = 0.6,
+      MOMENTUM_MIN_HISTORY = 10;
+
+    // Names the trap the board was in at index i, so identical situations can be compared.
+    function getTrapKey(sides, i)
+    {
+      let run = 1;
+      while (i + run < sides.length && sides[i + run] === sides[i]) run++;
+      let prevRun = 0;
+      for (let j = i + run; j < sides.length && sides[j] === sides[i + run]; j++) prevRun++;
+      if (run === 1 && prevRun === 1)
+      {
+        let zig = 2;
+        while (i + zig < sides.length && sides[i + zig] !== sides[i + zig - 1]) zig++;
+        return 'Zigzag ' + Math.min(zig, 5) + 'x';
+      }
+      return 'Run ' + Math.min(run, 5) + ' after ' + Math.min(prevRun, 3);
+    }
+
+    // Laplace-smoothed probability that the next round is BIG, over past rounds matching keyAt(i) === keyAt(0).
+    function estimateNextBig(sides, keyAt)
+    {
+      const key = keyAt(0);
+      let samples = 0,
+        big = 0;
+      for (let i = 1; i < sides.length; i++)
+      {
+        if (keyAt(i) !== key) continue;
+        samples++;
+        if (sides[i - 1] === 'BIG') big++;
+      }
+      return {
+        'key': key,
+        'samples': samples,
+        'pBig': (big + 1) / (samples + 2)
+      };
+    }
+
+    // Returns { size, reason } when the history supports a call, otherwise null (classic rules decide).
+    function getStatisticalSignal(sides)
+    {
+      const decide = (stat, label) =>
+      {
+        const p = Math.max(stat.pBig, 1 - stat.pBig);
+        if (stat.samples < STAT_MIN_SAMPLES || p < STAT_MIN_PROBABILITY) return null;
+        const size = stat.pBig > 0.5 ? 'BIG' : 'SMALL';
+        return {
+          'size': size,
+          'reason': label + ' [' + stat.samples + ' samples, ' + Math.round(p * 100) + '% ' + size + ']'
+        };
+      };
+      const trap = estimateNextBig(sides, i => getTrapKey(sides, i)),
+        trapCall = decide(trap, 'Autonomous 🎯 Trap Stats: ' + trap.key);
+      if (trapCall) return trapCall;
+      for (let order = 3; order >= 2; order--)
+      {
+        if (sides.length <= order) continue;
+        const call = decide(estimateNextBig(sides, i => i + order <= sides.length ? sides.slice(i, i + order)
+          .join() : null), 'Autonomous 🧮 Markov-' + order);
+        if (call) return call;
+      }
+      if (sides.length >= MOMENTUM_MIN_HISTORY)
+      {
+        let sum = 0,
+          total = 0,
+          w = 1;
+        for (const side of sides)
+        {
+          sum += side === 'BIG' ? w : -w, total += w, w *= MOMENTUM_DECAY;
+        }
+        const m = sum / total;
+        if (Math.abs(m) >= MOMENTUM_MIN_STRENGTH)
+        {
+          const size = m > 0 ? 'BIG' : 'SMALL';
+          return {
+            'size': size,
+            'reason': 'Autonomous 📈 AI Momentum [' + Math.round(Math.abs(m) * 100) + '% ' + size + ']'
+          };
+        }
+      }
+      return null;
+    }
+
+    // ── Pattern indicators: each votes BIG / SMALL / null, weighted by its recent hit rate ──
+    const VOTE_MIN_HISTORY = 10,
+      VOTE_SCORE_WINDOW = 30,
+      VOTE_MIN_MARGIN = 0.2;
+    const otherSide = side => side === 'BIG' ? 'SMALL' : 'BIG';
+    const sideFromStat = stat => stat.samples < STAT_MIN_SAMPLES || stat.pBig === 0.5 ? null :
+      stat.pBig > 0.5 ? 'BIG' : 'SMALL';
+    const PATTERN_INDICATORS = [
+      ['Trap', s => sideFromStat(estimateNextBig(s, i => getTrapKey(s, i)))],
+      ['Markov', s => s.length < 3 ? null : sideFromStat(estimateNextBig(s, i => i + 2 <= s.length ? s[i] + s[i + 1] :
+        null))],
+      ['Momentum', s =>
+      {
+        let sum = 0,
+          w = 1;
+        for (const side of s.slice(0, 20)) sum += side === 'BIG' ? w : -w, w *= MOMENTUM_DECAY;
+        return Math.abs(sum) < 0.75 ? null : sum > 0 ? 'BIG' : 'SMALL';
+      }],
+      ['Streak', s => s.length >= 3 && s[0] === s[1] && s[1] === s[2] ? s[0] : null],
+      ['Zigzag', s => s.length >= 3 && s[0] !== s[1] && s[1] !== s[2] ? otherSide(s[0]) : null]
+    ];
+
+    function getPatternVotes(sides)
+    {
+      let score = 0,
+        totalWeight = 0,
+        voters = 0;
+      const votes = PATTERN_INDICATORS.map(([name, predict]) =>
+      {
+        let calls = 0,
+          hits = 0;
+        for (let i = 1; i <= VOTE_SCORE_WINDOW && i < sides.length; i++)
+        {
+          const call = predict(sides.slice(i));
+          if (!call) continue;
+          calls++;
+          if (call === sides[i - 1]) hits++;
+        }
+        const rate = (hits + 1) / (calls + 2),
+          side = predict(sides);
+        if (side)
+        {
+          // An indicator that has been no better than a coin flip gets only a token weight.
+          const weight = Math.max(0.02, rate - 0.5);
+          score += side === 'BIG' ? weight : -weight, totalWeight += weight, voters++;
+        }
+        return {
+          'name': name,
+          'side': side,
+          'accuracy': calls ? Math.round(100 * hits / calls) : null
+        };
+      });
+      const margin = totalWeight ? Math.abs(score) / totalWeight : 0,
+        decided = sides.length >= VOTE_MIN_HISTORY && voters > 0 && totalWeight >= 0.1 && margin >= VOTE_MIN_MARGIN;
+      return {
+        'votes': votes,
+        'decision': decided ? score > 0 ? 'BIG' : 'SMALL' : 'SKIP'
+      };
+    }
+
+    // Digits of the chosen side, most frequent first; ties go to the most recently seen.
+    function rankNumbersForSide(history, size)
+    {
+      const pool = size === 'BIG' ? [7, 8, 6, 9, 5] : [2, 3, 1, 4, 0],
+        score = new Map(pool.map(n => [n, 0]));
+      history.forEach((item, i) =>
+      {
+        if (score.has(item.number)) score.set(item.number, score.get(item.number) + 1 + 1 / (i + 2) / 1000);
+      });
+      return pool.sort((a, b) => score.get(b) - score.get(a))
+        .slice(0, 3);
     }
 
     function getAutonomousSmartAiFallback(p16, p24, p3) {
@@ -596,7 +760,13 @@
         opp === 'BIG' ? (votes.BIG += 2) : (votes.SMALL += 2); sigHits['LSB'] = 2;
       }
 
-      const predictedSize = votes.BIG >= votes.SMALL ? 'BIG' : 'SMALL';
+      // Adaptive Brain picks the fallback side; the statistics and the indicator vote override it.
+      const sides = h.map(item => item.size).filter(Boolean),
+        signal = getStatisticalSignal(sides),
+        indicators = getPatternVotes(sides);
+      let predictedSize = votes.BIG >= votes.SMALL ? 'BIG' : 'SMALL';
+      if (signal) predictedSize = signal.size;
+      if (indicators.decision !== 'SKIP') predictedSize = indicators.decision;
       const totalV = votes.BIG + votes.SMALL || 1;
       const winV   = Math.max(votes.BIG, votes.SMALL);
       const consensus = winV / totalV;
@@ -607,21 +777,10 @@
       for (let si2 = 1; si2 < h.length && h[si2].size === h[0].size; si2++) streakFinal++;
       let altFinal = 0;
       for (let ai2 = 0; ai2 < h.length - 1 && h[ai2].size !== h[ai2 + 1].size; ai2++) altFinal++;
-      const stratLabel = nameStrategy(sigHits, predictedSize, streakFinal, altFinal);
+      const stratLabel = signal && signal.size === predictedSize ? signal.reason : nameStrategy(sigHits, predictedSize, streakFinal, altFinal);
 
-      // ── Number prediction: overdue gap analysis ──
-      const numberPool = predictedSize === 'BIG' ? [5, 6, 7, 8, 9] : [0, 1, 2, 3, 4];
-      const last30 = h.slice(0, Math.min(30, h.length));
-      const lastSeen = {};
-      for (let n = 0; n <= 9; n++) lastSeen[n] = 999;
-      for (let k = 0; k < last30.length; k++) {
-        const rn = last30[k].number;
-        if (rn !== undefined && rn !== -1 && lastSeen[rn] === 999) lastSeen[rn] = k;
-      }
-      const sortedPool = numberPool.slice().sort((a, b) => lastSeen[b] - lastSeen[a]);
-      const bestNum = sortedPool[0];
-      const top3 = sortedPool.slice(0, 3);
-      while (top3.length < 3) top3.push(numberPool[top3.length % numberPool.length]);
+      const top3 = rankNumbersForSide(h, predictedSize);
+      const bestNum = top3[0];
 
       const colorResult = deriveColorFromNumber(bestNum);
       const finalConf   = Math.min(96, baseConf + (p3 >= 2 ? 6 : 0));
@@ -640,6 +799,8 @@
         'logicType': stratLabel,
         'level': (p3 || 0) + 1,
         'isLocked': false,
+        'indicators': indicators,
+        'skip': indicators.decision === 'SKIP',
         'timestamp': new Date().toISOString()
       };
     }
@@ -684,6 +845,7 @@
       'generatePrediction': generatePrediction,
       'setServerTransport': setServerTransport,
       'getAutonomousSmartAiFallback': getAutonomousSmartAiFallback,
+      'getPatternVotes': getPatternVotes,
       'evaluateOutcome': evaluateOutcome,
       'learnSettledRound': learnSettledRound
     };
